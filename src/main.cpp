@@ -72,6 +72,12 @@ int main(int argc, char *argv[])
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, demoSettings.path());
         AppController::enableDemo();
         TerminalHost::setChannelOverride([](QObject *parent) { return new DemoChannel(DemoMode::shellTranscript(), parent); });
+    } else if (const QString dir = qEnvironmentVariable("X3RO_DECK_CONFIG_DIR"); !dir.isEmpty()) {
+        // A private config (scripts/dev-run.sh) takes the QSettings along, so
+        // a dev build never shares layout, agent picks or pending session
+        // resumes with the installed app.
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir);
     }
 
     // A second launch raises the running window instead of starting another.
