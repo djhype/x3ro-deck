@@ -101,6 +101,11 @@ void TerminalHost::setScrollbackLines(int lines)
     }
 }
 
+void TerminalHost::setCopyOnSelect(bool on)
+{
+    TerminalView::setCopyOnSelect(on);
+}
+
 void TerminalHost::setProfile(const TerminalProfile &profile)
 {
     currentProfile() = profile;

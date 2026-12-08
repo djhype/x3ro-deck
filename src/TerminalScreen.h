@@ -140,6 +140,9 @@ Q_SIGNALS:
     // The scrollback grew by `pushed` lines (possibly dropping old ones), or
     // shrank or was cleared (pushed = 0).
     void scrollbackChanged(int pushed);
+    // The program copied text with OSC 52: to the primary selection when it
+    // named only that, else to the clipboard. Requests to read it are ignored.
+    void clipboardSet(const QString &text, bool primary);
 
 private:
     friend struct TerminalScreenCallbacks;
@@ -170,5 +173,8 @@ private:
     bool m_resizing = false;
     QString m_title;
     QByteArray m_titleBuf;
+    QByteArray m_copyBuf; // OSC 52 text so far
+    bool m_copyTooLong = false;
+    char m_copyChunk[4096]; // libvterm decodes the base64 into this
     QRect m_damage;
 };

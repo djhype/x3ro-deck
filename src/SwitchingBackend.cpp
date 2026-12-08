@@ -115,6 +115,12 @@ void SwitchingBackend::submit(const QString &name, const QString &text, int ente
     owner(name)->submit(name, text, enterDelayMs);
 }
 
+void SwitchingBackend::setCopyOnSelect(bool on)
+{
+    m_primary->setCopyOnSelect(on);
+    m_legacy->setCopyOnSelect(on);
+}
+
 void SwitchingBackend::startPolling(int intervalMs)
 {
     m_primary->startPolling(intervalMs);

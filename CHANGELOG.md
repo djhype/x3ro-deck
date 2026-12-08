@@ -6,6 +6,17 @@ All notable changes to x3ro deck are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Copy on select: selecting text with the mouse in an agent or shell
+  terminal copies it to the clipboard, on every OS. Settings → General →
+  Selection turns it off.
+
+### Fixed
+
+- Text a program copies with OSC 52, such as a tmux selection or an editor's
+  yank, reaches the clipboard. Requests to read the clipboard are refused.
+
 ## [0.1.1] - 2026-11-25
 
 ### Added
