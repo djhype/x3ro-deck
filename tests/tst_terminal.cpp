@@ -953,8 +953,7 @@ private Q_SLOTS:
     void viewTmuxDragCopies()
     {
         TmuxManager tmux;
-        // No `clear`: macOS's terminfo has no tmux-256color.
-        QVERIFY(tmux.createSession(QStringLiteral("c"), m_tmp.path(), QStringLiteral("echo drag-me-here")));
+        QVERIFY(tmux.createSession(QStringLiteral("c"), m_tmp.path(), QString()));
         TerminalView view;
         sizeView(view, 40, 8);
         view.show();
@@ -991,6 +990,9 @@ private Q_SLOTS:
             return QString::fromUtf8(p.readAllStandardOutput()).trimmed();
         };
         QTRY_COMPARE_WITH_TIMEOUT(windowSize(), QStringLiteral("%1x%2").arg(view.cols()).arg(view.rows()), 10000);
+        // Typed only once the prompt shows: a starting shell may flush what arrived before (macOS).
+        QTRY_VERIFY_WITH_TIMEOUT(!view.screen()->rowText(0).isEmpty(), 15000);
+        tmux.submit(QStringLiteral("c"), QStringLiteral("echo drag-me-here"));
         QTRY_VERIFY2_WITH_TIMEOUT(rowOf(QStringLiteral("drag-me-here")) >= 0, screenDump().constData(), 15000);
         QTRY_VERIFY(view.screen()->mouseReporting());
         const int row = rowOf(QStringLiteral("drag-me-here"));
