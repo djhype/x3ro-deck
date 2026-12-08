@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "AboutDialog.h"
+#include "x3ro-deck-version.h"
 
 #include <QDialogButtonBox>
 #include <QFile>
