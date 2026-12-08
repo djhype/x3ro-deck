@@ -6,6 +6,8 @@ All notable changes to x3ro deck are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-07
+
 ### Added
 
 - Copy on select: selecting text with the mouse in an agent or shell
