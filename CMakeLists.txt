@@ -216,7 +216,23 @@ qt_add_resources(x3ro-deck-base licenses
         data/licenses/libvterm-MIT.txt
 )
 set(X3RO_DECK_SOURCE_URL "https://github.com/djhype/x3ro-deck" CACHE STRING "Where the About dialog says the source code is")
-target_compile_definitions(x3ro-deck-base PRIVATE X3RO_DECK_VERSION="${PROJECT_VERSION}" X3RO_DECK_SOURCE_URL="${X3RO_DECK_SOURCE_URL}")
+target_compile_definitions(x3ro-deck-base PRIVATE X3RO_DECK_SOURCE_URL="${X3RO_DECK_SOURCE_URL}")
+
+# The version the About dialog shows: git describe on every build, so dev
+# builds name their commit and pre-releases keep their -rc.N, which
+# PROJECT_VERSION cannot hold (cmake/Version.cmake).
+set(X3RO_DECK_VERSION_STRING "" CACHE STRING "Version the app shows; empty = from git, else PROJECT_VERSION")
+set(x3ro_deck_version_header ${CMAKE_CURRENT_BINARY_DIR}/generated/x3ro-deck-version.h)
+set(x3ro_deck_version_cmd ${CMAKE_COMMAND} -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
+    -DOUTPUT=${x3ro_deck_version_header} -DFALLBACK=${PROJECT_VERSION}
+    -DOVERRIDE=${X3RO_DECK_VERSION_STRING} -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/Version.cmake)
+execute_process(COMMAND ${x3ro_deck_version_cmd})
+add_custom_target(x3ro-deck-version
+    COMMAND ${x3ro_deck_version_cmd}
+    BYPRODUCTS ${x3ro_deck_version_header}
+    VERBATIM)
+add_dependencies(x3ro-deck-base x3ro-deck-version)
+target_include_directories(x3ro-deck-base PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
 
 if(NOT X3RO_DECK_CORE_ONLY)
     find_package(Qt6 6.4 REQUIRED COMPONENTS Quick QuickWidgets Qml DBus)

@@ -18,7 +18,7 @@ build="$root/build-release-macos"
 
 cmake -S "$root" -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
     -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 \
-    -DX3RO_DECK_BUNDLED_VTERM=ON
+    -DX3RO_DECK_BUNDLED_VTERM=ON -DX3RO_DECK_VERSION_STRING="$version"
 cmake --build "$build"
 app="$build/x3ro-deck.app"
 

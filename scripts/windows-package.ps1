@@ -14,7 +14,7 @@ $root = (git rev-parse --show-toplevel)
 $build = "$root/build-release-windows"
 $deploy = "$build/deploy"
 
-cmake -S $root -B $build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DX3RO_DECK_BUNDLED_VTERM=ON
+cmake -S $root -B $build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DX3RO_DECK_BUNDLED_VTERM=ON "-DX3RO_DECK_VERSION_STRING=$Version"
 cmake --build $build
 cmake --install $build --prefix $deploy
 Move-Item "$deploy/bin/*" $deploy -Force

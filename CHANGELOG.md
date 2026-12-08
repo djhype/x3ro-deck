@@ -6,6 +6,12 @@ All notable changes to x3ro deck are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- About shows the exact version: a pre-release keeps its `-rc.N`, and a
+  build from an untagged commit adds the commits since the last release and
+  its hash (`0.1.1+12.gabc1234`).
+
 ## [0.1.1] - 2026-11-25
 
 ### Added

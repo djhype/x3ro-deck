@@ -147,6 +147,8 @@ x3ro_deck_set_warnings(tst_about)
 target_link_libraries(tst_about PRIVATE x3ro-deck-base Qt6::Test)
 add_test(NAME about COMMAND tst_about)
 set_tests_properties(about PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+add_test(NAME version COMMAND ${CMAKE_COMMAND} -DVERSION_SCRIPT=${PROJECT_SOURCE_DIR}/cmake/Version.cmake
+    -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/version-test -P ${CMAKE_CURRENT_SOURCE_DIR}/tst_version.cmake)
 
 add_executable(tst_hookinstaller tst_hookinstaller.cpp)
 x3ro_deck_set_warnings(tst_hookinstaller)
