@@ -35,7 +35,8 @@ jobs:
         run: |
           version=${GITHUB_REF_NAME#v}
           git archive --prefix="x3ro-deck-$version/" -o "x3ro-deck-$version.tar.gz" HEAD
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DBUILD_TESTING=OFF
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DBUILD_TESTING=OFF \
+            -DX3RO_DECK_VERSION_STRING="$version"
           cmake --build build
           DESTDIR="$PWD/stage" cmake --install build
           install -Dm644 LICENSE stage/usr/share/doc/x3ro-deck/LICENSE

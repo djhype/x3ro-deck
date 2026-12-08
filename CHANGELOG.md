@@ -12,6 +12,12 @@ All notable changes to x3ro deck are recorded here. The format follows
   terminal copies it to the clipboard, on every OS. Settings → General →
   Selection turns it off.
 
+### Changed
+
+- About shows the exact version: a pre-release keeps its `-rc.N`, and a
+  build from an untagged commit adds the commits since the last release and
+  its hash (`0.1.1+12.gabc1234`).
+
 ### Fixed
 
 - Text a program copies with OSC 52, such as a tmux selection or an editor's
