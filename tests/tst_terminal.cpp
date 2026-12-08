@@ -953,7 +953,8 @@ private Q_SLOTS:
     void viewTmuxDragCopies()
     {
         TmuxManager tmux;
-        QVERIFY(tmux.createSession(QStringLiteral("c"), m_tmp.path(), QStringLiteral("clear; echo drag-me-here")));
+        // No `clear`: macOS's terminfo has no tmux-256color.
+        QVERIFY(tmux.createSession(QStringLiteral("c"), m_tmp.path(), QStringLiteral("echo drag-me-here")));
         TerminalView view;
         sizeView(view, 40, 8);
         view.show();
@@ -970,7 +971,27 @@ private Q_SLOTS:
             }
             return -1;
         };
-        QTRY_VERIFY(rowOf(QStringLiteral("drag-me-here")) >= 0);
+        auto screenDump = [&view] {
+            QStringList rows;
+            for (int r = 0; r < view.rows(); ++r) {
+                rows << QLatin1Char('|') + view.screen()->rowText(r);
+            }
+            return rows.join(QLatin1Char('\n')).toLocal8Bit();
+        };
+        // tmux shrinks the 200x50 window to the client before the drag lands where it is drawn.
+        const QStringList attach = tmux.attachCommand(QStringLiteral("c"));
+        const QStringList base = attach.mid(1, attach.indexOf(QStringLiteral("attach-session")) - 1);
+        auto windowSize = [&base] {
+            QProcess p;
+            p.start(QStringLiteral("tmux"),
+                    base
+                        + QStringList{QStringLiteral("display"), QStringLiteral("-p"), QStringLiteral("-t"), QStringLiteral("=c:"),
+                                      QStringLiteral("#{window_width}x#{window_height}")});
+            p.waitForFinished();
+            return QString::fromUtf8(p.readAllStandardOutput()).trimmed();
+        };
+        QTRY_COMPARE_WITH_TIMEOUT(windowSize(), QStringLiteral("%1x%2").arg(view.cols()).arg(view.rows()), 10000);
+        QTRY_VERIFY2_WITH_TIMEOUT(rowOf(QStringLiteral("drag-me-here")) >= 0, screenDump().constData(), 15000);
         QTRY_VERIFY(view.screen()->mouseReporting());
         const int row = rowOf(QStringLiteral("drag-me-here"));
         QClipboard *clip = QApplication::clipboard();
