@@ -40,6 +40,10 @@ public:
     const TerminalAppearance &appearance() const { return m_appearance; }
     // Shortcuts the window keeps even while the terminal has focus.
     void setReservedShortcuts(const QList<QKeySequence> &shortcuts) { m_reserved = shortcuts; }
+    // Whether finishing a selection also copies it to the clipboard (config
+    // copyOnSelect), for every view. The primary selection always gets it.
+    static void setCopyOnSelect(bool on);
+    static bool copyOnSelect();
 
     int rows() const;
     int cols() const;

@@ -16,6 +16,8 @@
 
 namespace
 {
+bool s_copyOnSelect = true;
+
 bool before(qint64 aLine, int aCol, qint64 bLine, int bCol)
 {
     return aLine < bLine || (aLine == bLine && aCol < bCol);
@@ -119,6 +121,10 @@ TerminalView::TerminalView(QWidget *parent)
             m_selActive = false;
         }
         update();
+    });
+    connect(m_screen, &TerminalScreen::clipboardSet, this, [](const QString &text, bool primary) {
+        QClipboard *clip = QApplication::clipboard();
+        clip->setText(text, primary && clip->supportsSelection() ? QClipboard::Selection : QClipboard::Clipboard);
     });
     connect(m_screen, &TerminalScreen::output, this, [this](const QByteArray &bytes) {
         if (m_channel) {
@@ -816,9 +822,25 @@ void TerminalView::mouseReleaseEvent(QMouseEvent *e)
     m_autoScroll->stop();
     QClipboard *clip = QApplication::clipboard();
     const QString text = selectedText();
-    if (!text.isEmpty() && clip->supportsSelection()) {
+    if (text.isEmpty()) {
+        return;
+    }
+    if (clip->supportsSelection()) {
         clip->setText(text, QClipboard::Selection);
     }
+    if (s_copyOnSelect) {
+        clip->setText(text, QClipboard::Clipboard);
+    }
+}
+
+void TerminalView::setCopyOnSelect(bool on)
+{
+    s_copyOnSelect = on;
+}
+
+bool TerminalView::copyOnSelect()
+{
+    return s_copyOnSelect;
 }
 
 void TerminalView::wheelEvent(QWheelEvent *e)

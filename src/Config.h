@@ -103,6 +103,7 @@ struct Config
     bool notifyOnDone = true;
     bool autostartAgents = true; // a newly created agent session runs its profile's command
     QString sessionBackend = QStringLiteral("tmux"); // "tmux" or "daemon" (x3ro-deck-sessiond); takes a restart
+    bool copyOnSelect = true; // a finished selection in a terminal goes to the clipboard
     int terminalScrollback = 10000; // history lines per built-in terminal when the imported profile sets none
     QString terminalSettings; // terminal to import settings from: empty = the desktop's default, "none", or a source id
     QString terminalProfile; // that terminal's profile; empty = its default

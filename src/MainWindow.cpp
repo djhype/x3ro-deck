@@ -72,6 +72,7 @@ MainWindow::MainWindow(AppController *app, QWidget *parent)
     setWindowIcon(QIcon::fromTheme(QStringLiteral("x3ro-deck"), QIcon(QStringLiteral(":/data/icons/x3ro-deck.svg"))));
     resize(1600, 980);
     TerminalHost::setScrollbackLines(m_app->config().terminalScrollback);
+    TerminalHost::setCopyOnSelect(m_app->config().copyOnSelect);
     connect(m_app->terminalSettings(), &TerminalSettings::changed, this, [](const TerminalProfile &p) { TerminalHost::setProfile(p); });
     TerminalHost::setProfile(m_app->terminalSettings()->current());
 
@@ -546,6 +547,7 @@ void MainWindow::applySettings(const QJsonObject &config)
     selectTheme();
     applyShortcuts();
     TerminalHost::setScrollbackLines(m_app->config().terminalScrollback);
+    TerminalHost::setCopyOnSelect(m_app->config().copyOnSelect);
     if (applied) {
         return;
     }

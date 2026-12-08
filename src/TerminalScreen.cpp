@@ -308,10 +308,49 @@ struct TerminalScreenCallbacks
         out.strike = c.attrs.strike;
         return out;
     }
+
+    // OSC 52. libvterm hands the decoded text over in pieces; an empty final
+    // piece after bad base64 or an empty payload must not clear the clipboard.
+    static int selectionSet(VTermSelectionMask mask, VTermStringFragment frag, void *user)
+    {
+        constexpr qsizetype kMaxCopy = 8 * 1024 * 1024;
+        TerminalScreen *s = self(user);
+        if (frag.initial) {
+            s->m_copyBuf.clear();
+            s->m_copyTooLong = false;
+        }
+        if (frag.str && !s->m_copyTooLong) {
+            s->m_copyTooLong = s->m_copyBuf.size() + qsizetype(frag.len) > kMaxCopy;
+            if (s->m_copyTooLong) {
+                s->m_copyBuf.clear();
+            } else {
+                s->m_copyBuf.append(frag.str, qsizetype(frag.len));
+            }
+        }
+        if (frag.final) {
+            if (!s->m_copyBuf.isEmpty()) {
+                // tmux sends no target (libvterm reads it as SELECT|CUT0): the clipboard.
+                const bool primary = mask == VTERM_SELECTION_PRIMARY;
+                Q_EMIT s->clipboardSet(QString::fromUtf8(s->m_copyBuf), primary);
+            }
+            s->m_copyBuf.clear();
+        }
+        return 1;
+    }
+
+    static int selectionQuery(VTermSelectionMask, void *)
+    {
+        return 1; // reading the clipboard would hand it to whatever runs in the terminal
+    }
 };
 
 namespace
 {
+const VTermSelectionCallbacks kSelectionCallbacks = {
+    TerminalScreenCallbacks::selectionSet,
+    TerminalScreenCallbacks::selectionQuery,
+};
+
 const VTermScreenCallbacks kScreenCallbacks = {
     TerminalScreenCallbacks::damage,
     nullptr, // moverect: repaint the moved region as damage
@@ -337,6 +376,7 @@ TerminalScreen::TerminalScreen(int rows, int cols, QObject *parent)
     m_state = vterm_obtain_state(m_vt);
     m_screen = vterm_obtain_screen(m_vt);
     vterm_screen_set_callbacks(m_screen, &kScreenCallbacks, this);
+    vterm_state_set_selection_callbacks(m_state, &kSelectionCallbacks, this, m_copyChunk, sizeof m_copyChunk);
     vterm_screen_set_damage_merge(m_screen, VTERM_DAMAGE_SCROLL);
     vterm_screen_enable_altscreen(m_screen, 1);
     vterm_screen_enable_reflow(m_screen, true);

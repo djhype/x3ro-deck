@@ -13,11 +13,15 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QProcess>
+#include <QTemporaryFile>
 
 namespace
 {
 const char *kEnvOption = "@x3ro-deck-env";
 const char *kShellOption = "@x3ro-deck-shell";
+// Set while our bindings keep the mouse from copying: the bindings they
+// replaced, base64, so turning copying back on restores them as they were.
+const char *kNoCopyOption = "@x3ro-deck-no-copy-on-select";
 const char *kDefaultConfig = R"(# x3ro-deck tmux server (tmux -L x3ro-deck). x3ro-deck writes this file
 # only when it is missing, so edits here are kept.
 set -g status off
@@ -111,6 +115,9 @@ bool TmuxManager::createSession(const QString &name, const QString &dir, const Q
                            << QStringLiteral(";") << QStringLiteral("set-option") << QStringLiteral("-t") << target
                            << QStringLiteral("default-shell") << sh.program);
     tagIt.waitForFinished(2000);
+    if (!m_copyOnSelect) {
+        applyCopyBindings(); // the server may have just started, with tmux's bindings
+    }
     if (!startCommand.isEmpty()) {
         // Typed into the shell rather than passed as the session command, so the
         // shell survives the agent exiting and resuming it is one keystroke away.
@@ -223,6 +230,69 @@ void TmuxManager::submit(const QString &name, const QString &text, int enterDela
                             baseArgs() << QStringLiteral("send-keys") << QStringLiteral("-t") << target << QStringLiteral("-l") << text
                                        << QStringLiteral(";") << QStringLiteral("send-keys") << QStringLiteral("-t") << target
                                        << QStringLiteral("Enter"));
+}
+
+void TmuxManager::setCopyOnSelect(bool on)
+{
+    m_copyOnSelect = on;
+    applyCopyBindings();
+}
+
+void TmuxManager::applyCopyBindings()
+{
+    auto tmux = [this](const QStringList &args, QByteArray *out = nullptr) {
+        QProcess p;
+        p.start(QStringLiteral("tmux"), baseArgs() + args);
+        p.waitForFinished(2000);
+        if (out) {
+            *out = p.readAllStandardOutput();
+        }
+        return p.exitStatus() == QProcess::NormalExit && p.exitCode() == 0;
+    };
+    QByteArray saved;
+    if (!tmux({QStringLiteral("show-options"), QStringLiteral("-gqv"), QString::fromLatin1(kNoCopyOption)}, &saved)) {
+        return; // no server yet: createSession applies them
+    }
+    saved = QByteArray::fromBase64(saved.trimmed());
+    if (saved.isEmpty() == m_copyOnSelect) {
+        return;
+    }
+
+    QByteArray bindings;
+    if (m_copyOnSelect) {
+        bindings = saved;
+    } else {
+        // The mouse bindings that end in a copy: a drag in copy mode, and a
+        // double or triple click anywhere. Each is kept as list-keys prints it
+        // (tmux's defaults differ between versions, and tmux.conf may change
+        // them) and rebound to stop with the text still selected.
+        for (const char *table : {"root", "copy-mode", "copy-mode-vi"}) {
+            for (const char *key : {"MouseDragEnd1Pane", "DoubleClick1Pane", "TripleClick1Pane"}) {
+                QByteArray line;
+                if (tmux({QStringLiteral("list-keys"), QStringLiteral("-T"), QString::fromLatin1(table), QString::fromLatin1(key)},
+                         &line)) {
+                    saved += line;
+                }
+            }
+        }
+        bindings = saved;
+        bindings.replace("copy-pipe-and-cancel", "stop-selection").replace("copy-selection-and-cancel", "stop-selection");
+    }
+    QTemporaryFile file;
+    if (!file.open() || file.write(bindings) != bindings.size() || !file.flush()) {
+        return;
+    }
+    QStringList args{QStringLiteral("source-file"), file.fileName(), QStringLiteral(";")};
+    if (m_copyOnSelect) {
+        args << QStringLiteral("set-option") << QStringLiteral("-gu") << QString::fromLatin1(kNoCopyOption);
+    } else {
+        // A user option keeps the originals for turning copying back on, even after an app restart.
+        args << QStringLiteral("set-option") << QStringLiteral("-g") << QString::fromLatin1(kNoCopyOption)
+             << QString::fromLatin1(saved.toBase64());
+    }
+    if (!tmux(args)) {
+        qWarning("tmux: could not change the copy bindings");
+    }
 }
 
 void TmuxManager::startPolling(int intervalMs)

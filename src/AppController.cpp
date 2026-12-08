@@ -317,6 +317,7 @@ AppController::AppController(QObject *parent)
     connect(m_docker, &DockerClient::connectedChanged, this, &AppController::totalsChanged);
     connect(m_bus, &AgentBus::hookEvent, this, &AppController::onHookEvent);
     connect(m_sessions, &SessionBackend::foregroundProcesses, this, &AppController::onPaneCommands);
+    m_sessions->setCopyOnSelect(m_config.copyOnSelect);
     connect(m_git, &GitWatcher::updated, this, &AppController::onGit);
     connect(m_prs, &PrWatcher::updated, this, &AppController::onPr);
     connect(m_attention, &VariantListModel::countChanged, this, &AppController::totalsChanged);
@@ -1530,6 +1531,9 @@ bool AppController::reloadConfig()
     }
     const Config prev = std::exchange(m_config, next);
     setWindowsShell(m_config.windowsShell);
+    if (m_config.copyOnSelect != prev.copyOnSelect) {
+        m_sessions->setCopyOnSelect(m_config.copyOnSelect);
+    }
     m_terminalSettings->select(m_config.terminalSettings, m_config.terminalProfile);
     m_deps->setConfig(m_config);
     m_docker->setSocketPath(resolveDockerEndpoint(m_config.dockerHost).socketPath);

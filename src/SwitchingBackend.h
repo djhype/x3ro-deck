@@ -33,6 +33,7 @@ public:
     void sendKeys(const QString &name, const QStringList &keys, bool literal = false) override;
     void submit(const QString &name, const QString &text, int enterDelayMs = 0) override;
     void startPolling(int intervalMs) override;
+    void setCopyOnSelect(bool on) override;
 
 Q_SIGNALS:
     // The legacy backend has no sessions left.

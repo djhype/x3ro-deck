@@ -35,6 +35,7 @@ public:
     static void setAppShortcuts(const QList<QKeySequence> &shortcuts);
     // History lines a terminal keeps when the profile sets none.
     static void setScrollbackLines(int lines);
+    static void setCopyOnSelect(bool on);
     // Imported terminal settings: open terminals take the appearance and
     // scrollback at once, and new shells run the profile's shell.
     static void setProfile(const TerminalProfile &profile);

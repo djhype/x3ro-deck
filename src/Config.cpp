@@ -48,6 +48,7 @@ QJsonObject defaults()
         {QStringLiteral("sessionBackend"),
          QStandardPaths::findExecutable(QStringLiteral("tmux")).isEmpty() ? QStringLiteral("daemon") : QStringLiteral("tmux")},
         {QStringLiteral("terminalScrollback"), 10000},
+        {QStringLiteral("copyOnSelect"), true},
         {QStringLiteral("terminalSettings"), QString()},
         {QStringLiteral("terminalProfile"), QString()},
         {QStringLiteral("theme"), QStringLiteral("cyberdecker")},
@@ -436,6 +437,7 @@ Config Config::load(QString *error)
     c.notifyOnDone = root.value(QStringLiteral("notifyOnDone")).toBool(true);
     c.autostartAgents = root.value(QStringLiteral("autostartAgents")).toBool(true);
     c.sessionBackend = root.value(QStringLiteral("sessionBackend")).toString(c.sessionBackend).trimmed();
+    c.copyOnSelect = root.value(QStringLiteral("copyOnSelect")).toBool(true);
     c.terminalScrollback = std::clamp(root.value(QStringLiteral("terminalScrollback")).toInt(c.terminalScrollback), 0, 1000000);
     c.terminalSettings = root.value(QStringLiteral("terminalSettings")).toString().trimmed();
     c.terminalProfile = root.value(QStringLiteral("terminalProfile")).toString().trimmed();

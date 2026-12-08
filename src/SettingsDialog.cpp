@@ -1361,6 +1361,10 @@ QWidget *SettingsDialog::buildGeneralPage()
              hint(QStringLiteral("The terminals take the colors, font, cursor, scrollback and shell from this terminal's "
                                  "profile, and follow changes to it.")));
     addField(terminals, QStringLiteral("Profile"), m_terminalProfile);
+    m_copyOnSelect = new QCheckBox(QStringLiteral("Copy selected text to the clipboard"));
+    m_copyOnSelect->setChecked(m_root.value(QStringLiteral("copyOnSelect")).toBool(true));
+    addField(terminals, QStringLiteral("Selection"), m_copyOnSelect,
+             hint(QStringLiteral("A mouse selection copies right away. Copies a program makes itself always do.")));
 #if defined(Q_OS_WIN)
     // Sessions and shell tabs run this when no imported profile names a shell.
     m_windowsShell = new QComboBox;
@@ -1711,6 +1715,7 @@ QJsonObject SettingsDialog::config() const
 
     root.insert(QStringLiteral("autostartAgents"), m_autostart->isChecked());
     root.insert(QStringLiteral("notifyOnDone"), m_notifyDone->isChecked());
+    root.insert(QStringLiteral("copyOnSelect"), m_copyOnSelect->isChecked());
     root.insert(QStringLiteral("terminalSettings"), m_terminalSource->currentData().toString());
     root.insert(QStringLiteral("terminalProfile"), m_terminalProfile->currentData().toString());
     return root;

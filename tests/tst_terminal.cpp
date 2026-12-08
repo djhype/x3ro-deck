@@ -692,6 +692,74 @@ private Q_SLOTS:
         QCOMPARE(view.selectedText(), QStringLiteral("Here is a long answer that wraps"));
     }
 
+    void viewCopiesOnSelect()
+    {
+        TerminalView view;
+        FakeChannel channel;
+        view.setChannel(&channel);
+        sizeView(view, 20, 4);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        channel.print("copy this word\r\n");
+        QClipboard *clip = QApplication::clipboard();
+        auto drag = [&] {
+            QTest::mousePress(&view, Qt::LeftButton, Qt::NoModifier, cellCenter(view, 0, 0));
+            QTest::mouseMove(&view, cellCenter(view, 3, 0));
+            QTest::mouseRelease(&view, Qt::LeftButton, Qt::NoModifier, cellCenter(view, 3, 0));
+        };
+
+        clip->setText(QStringLiteral("before"));
+        TerminalView::setCopyOnSelect(false);
+        drag();
+        QCOMPARE(view.selectedText(), QStringLiteral("copy"));
+        QCOMPARE(clip->text(), QStringLiteral("before"));
+
+        TerminalView::setCopyOnSelect(true);
+        drag();
+        QCOMPARE(clip->text(), QStringLiteral("copy"));
+        if (clip->supportsSelection()) {
+            QCOMPARE(clip->text(QClipboard::Selection), QStringLiteral("copy"));
+        }
+        // A plain click selects nothing and leaves the clipboard alone.
+        QTest::mouseClick(&view, Qt::LeftButton, Qt::NoModifier, cellCenter(view, 8, 2));
+        QCOMPARE(clip->text(), QStringLiteral("copy"));
+    }
+
+    void screenOsc52()
+    {
+        TerminalScreen screen(4, 20);
+        QSignalSpy copied(&screen, &TerminalScreen::clipboardSet);
+        QSignalSpy output(&screen, &TerminalScreen::output);
+        const QByteArray text = QStringLiteral("héllo, tmux").toUtf8();
+
+        // tmux names no target: the clipboard. BEL or ST ends it, and it may arrive in pieces.
+        screen.feed("\x1b]52;;" + text.toBase64() + "\x07");
+        QCOMPARE(copied.size(), 1);
+        QCOMPARE(copied.at(0).at(0).toString(), QStringLiteral("héllo, tmux"));
+        QCOMPARE(copied.at(0).at(1).toBool(), false);
+        const QByteArray b64 = text.toBase64();
+        screen.feed("\x1b]52;c;" + b64.left(5));
+        screen.feed(b64.mid(5) + "\x1b\\");
+        QCOMPARE(copied.size(), 2);
+        QCOMPARE(copied.at(1).at(0).toString(), QStringLiteral("héllo, tmux"));
+        screen.feed("\x1b]52;p;" + QByteArray("primary").toBase64() + "\x07");
+        QCOMPARE(copied.size(), 3);
+        QCOMPARE(copied.at(2).at(1).toBool(), true);
+
+        // Longer than libvterm's decode buffer.
+        const QByteArray big(20000, 'x');
+        screen.feed("\x1b]52;c;" + big.toBase64() + "\x07");
+        QCOMPARE(copied.size(), 4);
+        QCOMPARE(copied.at(3).at(0).toString().size(), big.size());
+
+        // Reading the clipboard gets no answer; bad base64 and an empty payload copy nothing.
+        screen.feed("\x1b]52;c;?\x07");
+        screen.feed("\x1b]52;c;!!!!\x07");
+        screen.feed("\x1b]52;c;\x07");
+        QCOMPARE(copied.size(), 4);
+        QVERIFY(output.isEmpty());
+    }
+
     void viewPastes()
     {
         TerminalView view;
@@ -878,6 +946,66 @@ private Q_SLOTS:
         view.resize(cell.width() * 42 + 2 * pad, cell.height() * 15 + 2 * pad);
         QTRY_COMPARE(windowWidth(), 42);
         tmux.killSession(QStringLiteral("t"));
+    }
+
+    // A drag in an agent terminal is tmux's copy mode; tmux hands the text
+    // back with OSC 52. With copyOnSelect off, a drag copies nothing.
+    void viewTmuxDragCopies()
+    {
+        TmuxManager tmux;
+        QVERIFY(tmux.createSession(QStringLiteral("c"), m_tmp.path(), QStringLiteral("clear; echo drag-me-here")));
+        TerminalView view;
+        sizeView(view, 40, 8);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        PtyChannel pty;
+        QString error;
+        QVERIFY2(pty.start(tmux.attachCommand(QStringLiteral("c")), QString(), view.rows(), view.cols(), {}, &error), qPrintable(error));
+        view.setChannel(&pty);
+        auto rowOf = [&view](const QString &text) {
+            for (int r = 0; r < view.rows(); ++r) {
+                if (view.screen()->rowText(r) == text) {
+                    return r;
+                }
+            }
+            return -1;
+        };
+        QTRY_VERIFY(rowOf(QStringLiteral("drag-me-here")) >= 0);
+        QTRY_VERIFY(view.screen()->mouseReporting());
+        const int row = rowOf(QStringLiteral("drag-me-here"));
+        QClipboard *clip = QApplication::clipboard();
+        auto drag = [&] {
+            QTest::qWait(QApplication::doubleClickInterval() + 100); // not tmux's DoubleClick1Pane, which copies a word
+            QTest::mousePress(&view, Qt::LeftButton, Qt::NoModifier, cellCenter(view, 0, row));
+            for (int c = 1; c <= 8; ++c) {
+                QTest::mouseMove(&view, cellCenter(view, c, row));
+                QTest::qWait(20);
+            }
+            QTest::mouseRelease(&view, Qt::LeftButton, Qt::NoModifier, cellCenter(view, 8, row));
+        };
+
+        clip->setText(QStringLiteral("before"));
+        // Which cells tmux includes at either end depends on its version and
+        // whether a copy mode was active, so only the middle is checked.
+        drag();
+        QTRY_VERIFY(clip->text().contains(QLatin1String("rag-me")));
+
+        tmux.setCopyOnSelect(false);
+        clip->setText(QStringLiteral("before"));
+        drag();
+        QTest::qWait(500);
+        QCOMPARE(clip->text(), QStringLiteral("before"));
+        QTest::keyClick(&view, Qt::Key_Q); // leave copy mode, which kept the selection
+        QTest::qWait(QApplication::doubleClickInterval() + 100);
+        QTest::mouseDClick(&view, Qt::LeftButton, Qt::NoModifier, cellCenter(view, 1, row));
+        QTest::qWait(800); // tmux copies a word 0.3 s after the click
+        QCOMPARE(clip->text(), QStringLiteral("before"));
+        QTest::keyClick(&view, Qt::Key_Q);
+
+        tmux.setCopyOnSelect(true);
+        drag();
+        QTRY_VERIFY(clip->text().contains(QLatin1String("rag-me")));
+        tmux.killSession(QStringLiteral("c"));
     }
 
     void viewPaints()

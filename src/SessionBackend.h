@@ -72,6 +72,10 @@ public:
     // Starts reporting each session's foreground process every `intervalMs`.
     virtual void startPolling(int intervalMs) = 0;
 
+    // Config copyOnSelect, for a backend whose own mouse selection copies
+    // (tmux's copy mode); the built-in terminal handles local selections.
+    virtual void setCopyOnSelect(bool on) { Q_UNUSED(on); }
+
 Q_SIGNALS:
     // session name → names of the session's foreground job. The first is
     // tmux's pane_current_command; a backend that sees the whole job adds the

@@ -35,12 +35,15 @@ public:
     void sendKeys(const QString &name, const QStringList &keys, bool literal = false) override;
     void submit(const QString &name, const QString &text, int enterDelayMs = 0) override;
     void startPolling(int intervalMs) override;
+    void setCopyOnSelect(bool on) override;
 
 private:
     QStringList baseArgs() const;
+    void applyCopyBindings();
     void poll();
 
     QString m_configPath;
     QTimer m_poll;
     bool m_pollInFlight = false;
+    bool m_copyOnSelect = true;
 };
