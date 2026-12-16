@@ -6,6 +6,8 @@ All notable changes to x3ro deck are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-16
+
 ### Added
 
 - Disable a checkout: Settings → Checkouts → General → Enabled. Turning it

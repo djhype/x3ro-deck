@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 Name:           x3ro-deck
-Version:        0.2.0
+Version:        0.3.0
 Release:        1%{?dist}
 Summary:        Desktop cockpit for coding agents and their Docker Compose stacks
 License:        GPL-3.0-or-later
@@ -56,6 +56,9 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/x3ro-deck.desktop
 %{_datadir}/icons/hicolor/*/apps/x3ro-deck.*
 
 %changelog
+* Wed Dec 16 2026 x3ro - 0.3.0-1
+- Release 0.3.0; see CHANGELOG.md.
+
 * Tue Dec 08 2026 x3ro - 0.2.0-1
 - Release 0.2.0; see CHANGELOG.md.
 
