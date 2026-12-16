@@ -451,6 +451,7 @@ QWidget *SettingsDialog::buildCheckoutsPage()
     leftLayout->addWidget(m_checkoutList, 1);
     leftLayout->addLayout(m_checkoutButtons.layout);
 
+    m_checkoutEnabled = new QCheckBox(QStringLiteral("Run this checkout's agent, terminals and containers"));
     m_checkoutName = lineEdit();
     m_checkoutPath = lineEdit(true);
     auto *browse = new QPushButton(QStringLiteral("Browse…"));
@@ -474,6 +475,9 @@ QWidget *SettingsDialog::buildCheckoutsPage()
     }
 
     auto *general = form();
+    addField(general, QStringLiteral("Enabled"), m_checkoutEnabled,
+             hint(QStringLiteral("Turning it off ends the checkout's agent session and shell tabs, with whatever runs in them, and "
+                                 "stops its containers. Nothing starts for it until you turn it back on.")));
     addField(general, QStringLiteral("Name"), m_checkoutName, hint(QStringLiteral("Also names the checkout's agent session.")));
     addField(general, QStringLiteral("Folder"), pathRow, hint(QStringLiteral("Where the agent and the compose commands run.")));
     general->addWidget(m_checkoutPathWarning, nextRow(general), 1);
@@ -563,6 +567,7 @@ QWidget *SettingsDialog::buildCheckoutsPage()
     });
     connect(m_checkoutButtons.up, &QPushButton::clicked, this, [this] { moveCheckout(-1); });
     connect(m_checkoutButtons.down, &QPushButton::clicked, this, [this] { moveCheckout(1); });
+    connect(m_checkoutEnabled, &QCheckBox::toggled, this, [this](bool on) { editCheckout(QStringLiteral("enabled"), on); });
     connect(m_checkoutName, &QLineEdit::textEdited, this, [this](const QString &text) {
         editCheckout(QStringLiteral("name"), text.trimmed());
         if (QListWidgetItem *item = m_checkoutList->currentItem()) {
@@ -612,6 +617,7 @@ void SettingsDialog::loadCheckout(int row)
     m_checkoutButtons.down->setEnabled(valid && row + 1 < m_checkouts.size());
     const QJsonObject c = valid ? m_checkouts.at(row) : QJsonObject();
     const bool loading = std::exchange(m_loading, true);
+    m_checkoutEnabled->setChecked(c.value(QStringLiteral("enabled")).toBool(true));
     m_checkoutName->setText(c.value(QStringLiteral("name")).toString());
     m_checkoutPath->setText(c.value(QStringLiteral("path")).toString());
     m_checkoutAgent->setCurrentIndex(std::max(0, m_checkoutAgent->findData(c.value(QStringLiteral("agent")).toString())));
@@ -720,8 +726,9 @@ void SettingsDialog::editCheckout(const QString &key, const QJsonValue &value)
         refreshComposePlaceholders();
         return;
     }
-    // No agent key means the default agent.
-    if ((key == QLatin1String("agent") || key == QLatin1String("args")) && value.toString().isEmpty()) {
+    // No agent key means the default agent; no enabled key means enabled.
+    if (((key == QLatin1String("agent") || key == QLatin1String("args")) && value.toString().isEmpty())
+        || (key == QLatin1String("enabled") && value.toBool())) {
         m_checkouts[row].remove(key);
     } else {
         m_checkouts[row].insert(key, value);
@@ -1831,9 +1838,53 @@ bool SettingsDialog::validate()
     return true;
 }
 
+void SettingsDialog::selectCheckout(const QString &name)
+{
+    for (int i = 0; i < m_checkouts.size(); ++i) {
+        if (m_checkouts.at(i).value(QStringLiteral("name")).toString() == name) {
+            m_checkoutList->setCurrentRow(i);
+            return;
+        }
+    }
+}
+
+bool SettingsDialog::confirmDisabling()
+{
+    QSet<QString> wasEnabled;
+    for (const QJsonValue &v : m_initial.value(QStringLiteral("checkouts")).toArray()) {
+        if (v.toObject().value(QStringLiteral("enabled")).toBool(true)) {
+            wasEnabled.insert(v.toObject().value(QStringLiteral("name")).toString());
+        }
+    }
+    QStringList turnedOff;
+    for (const QJsonObject &c : std::as_const(m_checkouts)) {
+        const QString name = c.value(QStringLiteral("name")).toString();
+        if (!c.value(QStringLiteral("enabled")).toBool(true) && wasEnabled.contains(name)) {
+            turnedOff.append(name);
+        }
+    }
+    if (turnedOff.isEmpty()) {
+        return true;
+    }
+    QMessageBox box(this);
+    box.setIcon(QMessageBox::Warning);
+    box.setWindowTitle(QStringLiteral("Disable checkout"));
+    box.setText(turnedOff.size() == 1 ? QStringLiteral("Disable %1?").arg(turnedOff.first())
+                                      : QStringLiteral("Disable %1 checkouts?").arg(turnedOff.size()));
+    box.setInformativeText((turnedOff.size() == 1 ? QString() : turnedOff.join(QLatin1Char('\n')) + QStringLiteral("\n\n"))
+                           + QStringLiteral("All active terminals and agent sessions for %1 will be terminated, along with "
+                                            "whatever runs in them, and %2 running containers will be stopped.")
+                                 .arg(turnedOff.size() == 1 ? QStringLiteral("this checkout") : QStringLiteral("these checkouts"),
+                                      turnedOff.size() == 1 ? QStringLiteral("its") : QStringLiteral("their")));
+    QPushButton *disable = box.addButton(QStringLiteral("Disable"), QMessageBox::DestructiveRole);
+    box.setDefaultButton(box.addButton(QMessageBox::Cancel));
+    box.exec();
+    return box.clickedButton() == disable;
+}
+
 void SettingsDialog::accept()
 {
-    if (validate()) {
+    if (validate() && confirmDisabling()) {
         QDialog::accept();
     }
 }

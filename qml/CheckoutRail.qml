@@ -50,6 +50,7 @@ Rectangle {
             required property string healthText
             required property string healthState
             required property bool selected
+            required property bool isEnabled
             readonly property bool needsYou: agentState === "permission" || agentState === "question"
 
             width: ListView.view.width
@@ -89,7 +90,7 @@ Rectangle {
                     Text {
                         id: nameText
                         text: card.name
-                        color: card.selected ? t.magenta : t.text
+                        color: card.selected ? t.magenta : (card.isEnabled ? t.text : t.dim)
                         font.family: t.sans; font.pixelSize: 15; font.weight: Font.DemiBold
                     }
                     Text {
@@ -124,8 +125,10 @@ Rectangle {
                 Flow {
                     width: parent.width
                     spacing: 6
-                    Pill { text: t.agentLabel(card.agentState); fg: t.agentColor(card.agentState) }
-                    Pill { text: card.healthText; fg: t.healthColor(card.healthState); mono: true; dot: false }
+                    opacity: card.isEnabled ? 1 : 0.55
+                    Pill { visible: card.isEnabled; text: t.agentLabel(card.agentState); fg: t.agentColor(card.agentState) }
+                    Pill { visible: card.isEnabled; text: card.healthText; fg: t.healthColor(card.healthState); mono: true; dot: false }
+                    Pill { visible: !card.isEnabled; text: "disabled"; fg: t.dim; dot: false }
                 }
             }
 

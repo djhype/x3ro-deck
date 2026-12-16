@@ -13,6 +13,7 @@
         <file>qml/Notice.qml</file>
         <file>qml/QuickGlyph.qml</file>
         <file>qml/Welcome.qml</file>
+        <file>qml/DisabledCheckout.qml</file>
         <file>qml/NeedsYouRail.qml</file>
         <file>data/icons/x3ro-deck.svg</file>
     </qresource>

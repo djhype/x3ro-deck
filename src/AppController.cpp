@@ -31,7 +31,8 @@ namespace
 {
 const QStringList kCheckoutRoles{QStringLiteral("id"),         QStringLiteral("name"),        QStringLiteral("ticket"),
                                  QStringLiteral("branch"),     QStringLiteral("agentState"),  QStringLiteral("agentLabel"),
-                                 QStringLiteral("healthText"), QStringLiteral("healthState"), QStringLiteral("selected")};
+                                 QStringLiteral("healthText"), QStringLiteral("healthState"), QStringLiteral("selected"),
+                                 QStringLiteral("isEnabled")};
 const QStringList kServiceRoles{QStringLiteral("id"),     QStringLiteral("name"), QStringLiteral("health"), QStringLiteral("ports"),
                                 QStringLiteral("uptime"), QStringLiteral("cpu"),  QStringLiteral("mem")};
 const QStringList kAttentionRoles{QStringLiteral("id"),        QStringLiteral("itemId"),      QStringLiteral("key"),
@@ -375,6 +376,12 @@ void AppController::start()
         dirs.append(m_checkouts[i].cfg.path);
     }
     m_quick->setCheckouts(names, dirs);
+    // A checkout disabled while the app was closed may still have its session.
+    for (int i = 0; i < m_checkouts.size(); ++i) {
+        if (!m_checkouts[i].cfg.enabled && m_sessions->hasSession(m_checkouts[i].session)) {
+            m_sessions->killSession(m_checkouts[i].session);
+        }
+    }
     m_docker->setSocketPath(resolveDockerEndpoint(m_config.dockerHost).socketPath);
     m_docker->start();
     m_sessions->startPolling(3000);
@@ -421,6 +428,7 @@ QVariantMap AppController::current() const
     return {
         {QStringLiteral("name"), c.cfg.name},
         {QStringLiteral("path"), Paths::tilde(c.cfg.path)},
+        {QStringLiteral("enabled"), c.cfg.enabled},
         {QStringLiteral("branch"), c.git.branch.isEmpty() ? QStringLiteral("(detached)") : c.git.branch},
         {QStringLiteral("ticket"), c.ticket},
         {QStringLiteral("title"), c.title},
@@ -1001,6 +1009,9 @@ void AppController::onPaneCommands(const QHash<QString, QStringList> &commands)
 {
     for (int i = 0; i < m_checkouts.size(); ++i) {
         Checkout &c = m_checkouts[i];
+        if (!c.cfg.enabled) {
+            continue;
+        }
         const QStringList cmds = commands.value(c.session);
         // Someone may start a different agent by hand in the session; follow it.
         if (!runs(profile(i), cmds)) {
@@ -1040,7 +1051,7 @@ void AppController::onPaneCommands(const QHash<QString, QStringList> &commands)
 void AppController::onHookEvent(const QJsonObject &p)
 {
     const int idx = checkoutForPath(Paths::normalize(p.value(QStringLiteral("cwd")).toString()));
-    if (idx < 0) {
+    if (idx < 0 || !m_checkouts.at(idx).cfg.enabled) {
         return;
     }
     Checkout &c = m_checkouts[idx];
@@ -1164,6 +1175,23 @@ void AppController::setAgentState(int index, const QString &state)
     Q_EMIT agentStateChanged(index);
 }
 
+void AppController::shutDownCheckout(int index)
+{
+    Checkout &c = m_checkouts[index];
+    if (m_sessions->hasSession(c.session)) {
+        m_sessions->killSession(c.session);
+    }
+    for (const ContainerInfo &ci : std::as_const(c.containers)) {
+        if (ci.state == QLatin1String("running") || ci.state == QLatin1String("restarting")) {
+            m_docker->stopContainer(ci.id);
+        }
+    }
+    // The pane poll would notice the agent is gone; say so now.
+    c.agent.running = false;
+    c.agent.runningSince = {};
+    setAgentState(index, QStringLiteral("offline"));
+}
+
 void AppController::useProfile(int index, const QString &id)
 {
     AgentInfo &a = m_checkouts[index].agent;
@@ -1221,6 +1249,7 @@ void AppController::publishCheckouts()
              total == 0 ? QStringLiteral("down")
                         : (worst >= 3 ? QStringLiteral("bad") : (worst > 0 ? QStringLiteral("warn") : QStringLiteral("ok")))},
             {QStringLiteral("selected"), i == m_current},
+            {QStringLiteral("isEnabled"), c.cfg.enabled},
         });
     }
     m_checkoutModel->setRows(rows);
@@ -1258,6 +1287,9 @@ void AppController::publishAttention()
 
     for (int i = 0; i < m_checkouts.size(); ++i) {
         const Checkout &c = m_checkouts.at(i);
+        if (!c.cfg.enabled) {
+            continue;
+        }
         const AgentInfo &a = c.agent;
         const AgentProfile &agent = profile(i);
         auto make = [&](const QString &id, const QString &kind, const QString &title, const QString &detail, const QDateTime &since,
@@ -1363,7 +1395,7 @@ void AppController::toggleRail()
 
 void AppController::runQuick(const QString &key)
 {
-    if (m_current >= m_checkouts.size()) {
+    if (!isEnabled(m_current)) {
         return;
     }
     for (const QuickEntry &e : m_quick->entries(m_current, manualQuickCommands())) {
@@ -1386,7 +1418,7 @@ void AppController::hideQuick(const QString &key, bool on)
 
 void AppController::runCompose(const QString &which)
 {
-    if (m_current >= m_checkouts.size()) {
+    if (!isEnabled(m_current)) {
         return;
     }
     const QString cmd = m_checkouts.at(m_current).cfg.composeCommand(which);
@@ -1404,7 +1436,7 @@ void AppController::openLink(int index)
 
 void AppController::serviceAction(int row, const QString &action)
 {
-    if (m_current >= m_checkouts.size()) {
+    if (!isEnabled(m_current)) {
         return;
     }
     const Checkout &c = m_checkouts.at(m_current);
@@ -1441,6 +1473,9 @@ void AppController::attentionAction(const QString &id, const QString &action)
     }
     const int idx = row.value(QStringLiteral("checkout")).toInt();
     const QString kind = row.value(QStringLiteral("kind")).toString();
+    if (!isEnabled(idx)) {
+        return;
+    }
 
     if (action == QLatin1String("dismiss")) {
         m_dismissed.insert(row.value(QStringLiteral("key")).toString());
@@ -1484,6 +1519,9 @@ void AppController::attentionAction(const QString &id, const QString &action)
 
 bool AppController::ensureAgentSession(int index)
 {
+    if (!isEnabled(index)) {
+        return false;
+    }
     const Checkout &c = m_checkouts.at(index);
     if (m_sessions->hasSession(c.session)) {
         return true;
@@ -1537,9 +1575,12 @@ bool AppController::reloadConfig()
     m_terminalSettings->select(m_config.terminalSettings, m_config.terminalProfile);
     m_deps->setConfig(m_config);
     m_docker->setSocketPath(resolveDockerEndpoint(m_config.dockerHost).socketPath);
+    QList<int> disabled;
+    QList<int> enabled;
     for (int i = 0; i < m_checkouts.size(); ++i) {
         Checkout &c = m_checkouts[i];
         const QString configuredBefore = prev.agent(c.cfg.agent).id;
+        const bool wasEnabled = c.cfg.enabled;
         for (const CheckoutConfig &cc : std::as_const(m_config.checkouts)) {
             if (cc.name == c.cfg.name && cc.path == c.cfg.path) {
                 c.cfg = cc;
@@ -1552,6 +1593,17 @@ bool AppController::reloadConfig()
         // current pick also covers a profile that was removed.
         const QString configured = m_config.agent(c.cfg.agent).id;
         useProfile(i, !c.agent.running && configured != configuredBefore ? configured : QString(c.agent.profile));
+        if (wasEnabled != c.cfg.enabled) {
+            (c.cfg.enabled ? enabled : disabled).append(i);
+        }
+    }
+    for (int i : std::as_const(disabled)) {
+        Q_EMIT checkoutEnabledChanged(i, false);
+        shutDownCheckout(i);
+    }
+    for (int i : std::as_const(enabled)) {
+        Q_EMIT checkoutEnabledChanged(i, true);
+        ensureAgentSession(i);
     }
     // A changed compose project name changes which containers are whose.
     onContainers(QList<ContainerInfo>(m_containers));
@@ -1564,7 +1616,7 @@ bool AppController::reloadConfig()
 
 void AppController::sendToAgent(const QString &text)
 {
-    if (m_current >= m_checkouts.size()) {
+    if (!isEnabled(m_current)) {
         return;
     }
     m_sessions->submit(m_checkouts.at(m_current).session, text, profile(m_current).submitDelayMs);
@@ -1573,7 +1625,7 @@ void AppController::sendToAgent(const QString &text)
 
 void AppController::agentAction(const QString &action)
 {
-    if (m_current >= m_checkouts.size()) {
+    if (!isEnabled(m_current)) {
         return;
     }
     const Checkout &c = m_checkouts.at(m_current);

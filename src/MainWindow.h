@@ -58,6 +58,8 @@ private:
     TerminalHost *addShellTab(int checkout, const QString &title);
     void runInTerminal(int checkout, const QString &title, const QString &command);
     void syncCurrent();
+    // Ends a disabled checkout's terminals: its agent terminal and every shell tab.
+    void closeTerminals(int checkout);
     void syncTab();
     void syncAccents();
     void notify(const QVariantMap &item);

@@ -38,6 +38,8 @@ public:
     QJsonObject config() const;
     // checkouts | agents | docker | general
     void showPage(const QString &page);
+    // Shows the checkout with this name in the Checkouts page's form.
+    void selectCheckout(const QString &name);
     // Fills General → Dependencies. `ready` is false while the login shell's PATH is still being read.
     void setDependencies(const QList<Dependency> &list, bool ready);
 
@@ -115,6 +117,8 @@ private:
     void changeHook(int cli, bool install);
 
     bool validate();
+    // Asks before saving checkouts turned off since the dialog opened.
+    bool confirmDisabling();
     bool dirty() const { return config() != m_initial; }
 
     QJsonObject m_root;
@@ -130,6 +134,7 @@ private:
     QListWidget *m_checkoutList;
     ListButtons m_checkoutButtons;
     QTabWidget *m_checkoutTabs; // General, Coding Agent, Docker
+    QCheckBox *m_checkoutEnabled;
     QLineEdit *m_checkoutName;
     QLineEdit *m_checkoutPath;
     QLabel *m_checkoutPathWarning;

@@ -25,6 +25,9 @@ struct CheckoutConfig
     QString path; // absolute, canonical
     QString agent; // profile id; empty = Config::defaultAgent
     QString args; // shell fragment merged into the agent's command line; wins on flag conflicts
+    // A disabled checkout runs no agent session, terminals or containers.
+    // Written to config.json only when false.
+    bool enabled = true;
     // Compose commands run in the checkout's folder; empty = defaultCompose().
     QString composeUp;
     QString composeDown;

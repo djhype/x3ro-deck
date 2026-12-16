@@ -50,6 +50,7 @@ private Q_SLOTS:
     void backendSwitchResumesAgents();
     void paneDrivesState();
     void importedShell();
+    void checkoutEnableToggle();
 
 private:
     static bool daemon() { return qEnvironmentVariable("X3RO_DECK_TEST_BACKEND") == QLatin1String("daemon"); }
@@ -57,6 +58,8 @@ private:
     QString readLog() const { return readFile(m_log); }
     QString paneText(const QString &session) const;
     void sendHook(const QJsonObject &payload) const;
+    // Sets checkouts[index].enabled in the test's config.json.
+    void setEnabled(int index, bool on) const;
     int permissionRows(AppController &app) const;
 
     // Short path: the hook socket lives here and must stay under 108 bytes.
@@ -540,5 +543,81 @@ void SessionFlowTest::importedShell()
     qputenv("SHELL", m_shellA.toLocal8Bit());
 }
 
+void SessionFlowTest::setEnabled(int index, bool on) const
+{
+    QFile f(m_tmp.path() + QStringLiteral("/config/x3ro-deck/config.json"));
+    QVERIFY(f.open(QIODevice::ReadOnly));
+    QJsonObject root = QJsonDocument::fromJson(f.readAll()).object();
+    f.close();
+    QJsonArray checkouts = root.value(QStringLiteral("checkouts")).toArray();
+    QJsonObject c = checkouts.at(index).toObject();
+    if (on) {
+        c.remove(QStringLiteral("enabled"));
+    } else {
+        c.insert(QStringLiteral("enabled"), false);
+    }
+    checkouts.replace(index, c);
+    root.insert(QStringLiteral("checkouts"), checkouts);
+    QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    f.write(QJsonDocument(root).toJson());
+}
+
+void SessionFlowTest::checkoutEnableToggle()
+{
+    const int i = 2; // poll: `sleep 300`, tracked by the pane poll
+    QString session;
+    {
+        AppController app;
+        app.start();
+        session = app.checkout(i).session;
+        QVERIFY(app.isEnabled(i));
+        QVERIFY(app.ensureAgentSession(i));
+        QTRY_VERIFY_WITH_TIMEOUT(app.checkout(i).agent.running, 10000);
+
+        // Off: no restart, the session ends and nothing starts it again.
+        QSignalSpy toggled(&app, &AppController::checkoutEnabledChanged);
+        QSignalSpy runs(&app, &AppController::runInTerminal);
+        setEnabled(i, false);
+        QVERIFY(app.reloadConfig());
+        QCOMPARE(toggled.size(), 1);
+        QCOMPARE(toggled.first().at(0).toInt(), i);
+        QCOMPARE(toggled.first().at(1).toBool(), false);
+        QVERIFY(!app.isEnabled(i));
+        QVERIFY(!app.sessions()->hasSession(session));
+        QVERIFY(!app.checkout(i).agent.running);
+        QCOMPARE(app.checkout(i).agent.state, QStringLiteral("offline"));
+        QVERIFY(!app.ensureAgentSession(i));
+        QVERIFY(!app.sessions()->hasSession(session));
+        app.select(i);
+        QCOMPARE(app.current().value(QStringLiteral("enabled")).toBool(), false);
+        app.agentAction(QStringLiteral("start"));
+        app.runCompose(QStringLiteral("up"));
+        QVERIFY(!app.sessions()->hasSession(session));
+        QCOMPARE(runs.size(), 0);
+        // An agent outside the session sends hooks from the folder: ignored.
+        sendHook({{QStringLiteral("hook_event_name"), QStringLiteral("UserPromptSubmit")}, {QStringLiteral("cwd"), m_pollRepo}});
+        QTest::qWait(300);
+        QCOMPARE(app.checkout(i).agent.state, QStringLiteral("offline"));
+        QCOMPARE(app.checkoutModel()->row(i).value(QStringLiteral("isEnabled")).toBool(), false);
+    }
+
+    // A session left for a disabled checkout ends at the next start.
+    {
+        AppController app;
+        QVERIFY(app.sessions()->createSession(session, m_pollRepo, QString(), {}, {}));
+        app.start();
+        QVERIFY(!app.sessions()->hasSession(session));
+
+        // On again: the session comes back with its agent.
+        QSignalSpy toggled(&app, &AppController::checkoutEnabledChanged);
+        setEnabled(i, true);
+        QVERIFY(app.reloadConfig());
+        QCOMPARE(toggled.size(), 1);
+        QCOMPARE(toggled.first().at(1).toBool(), true);
+        QVERIFY(app.sessions()->hasSession(session));
+        QTRY_VERIFY_WITH_TIMEOUT(app.checkout(i).agent.running, 10000);
+        app.sessions()->killSession(session);
+    }
+}
 QTEST_MAIN(SessionFlowTest)
 #include "tst_sessionflow.moc"
