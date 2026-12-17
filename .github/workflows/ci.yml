@@ -1,8 +1,15 @@
 name: CI
 
+# Code reaches main only through pull requests, so CI runs only for them:
+# opening one and every push to its branch. Plain branch pushes, tags and the
+# merge into main run nothing.
 on:
-  push:
   pull_request:
+
+# A new push to the pull request cancels its run still in progress.
+concurrency:
+  group: ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 
 jobs:
   build:
