@@ -15,10 +15,12 @@
 #include <QFile>
 #include <QInputMethodEvent>
 #include <QProcess>
+#include <QRegularExpression>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
 
+#include <csignal>
 #include <functional>
 
 namespace
@@ -840,6 +842,30 @@ private Q_SLOTS:
         PtyChannel pty;
         QVERIFY(pty.start({QStringLiteral("sh"), QStringLiteral("-c"), QStringLiteral("exec sleep 30")}, QString(), 5, 20));
         QTRY_COMPARE(pty.foregroundProcessName(), QStringLiteral("sleep"));
+    }
+
+    void ptyTerminateEndsBackgroundJobs()
+    {
+        // A nohup'd job ignores the hangup that closing the terminal sends.
+        PtyChannel pty;
+        QByteArray out;
+        connect(&pty, &PtyChannel::received, this, [&out](const QByteArray &b) { out += b; });
+        QVERIFY(pty.start(
+            {QStringLiteral("sh"), QStringLiteral("-c"), QStringLiteral("nohup sleep 300 >/dev/null 2>&1 & echo PID=$!; exec sleep 301")},
+            QString(), 5, 40));
+        QTRY_VERIFY(QRegularExpression(QStringLiteral("PID=(\\d+)\\s")).match(QString::fromLatin1(out)).hasMatch());
+        const pid_t job = QRegularExpression(QStringLiteral("PID=(\\d+)")).match(QString::fromLatin1(out)).captured(1).toInt();
+        const auto alive = [job] {
+            if (kill(job, 0) != 0) {
+                return false;
+            }
+            // Reparented and exited, but not reaped yet.
+            QFile stat(QStringLiteral("/proc/%1/stat").arg(job));
+            return !stat.open(QIODevice::ReadOnly) || !stat.readAll().contains(") Z ");
+        };
+        QVERIFY(alive());
+        pty.terminate();
+        QTRY_VERIFY_WITH_TIMEOUT(!alive(), 5000);
     }
 
     void ptyMissingProgram()

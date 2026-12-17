@@ -49,6 +49,9 @@ public:
     bool isAlive() const;
     // Restart the program or shell after it exited.
     void respawn();
+    // Ends a local program and everything it started; the terminal stays
+    // closed. A direct channel (a session's stream) only detaches.
+    void terminate();
     void setAccent(const QString &state); // "", "attention", "focus"
     void focusTerminal();
 

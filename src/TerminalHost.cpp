@@ -67,6 +67,13 @@ TerminalHost::~TerminalHost()
     m_channel = nullptr;
 }
 
+void TerminalHost::terminate()
+{
+    if (auto *pty = qobject_cast<PtyChannel *>(m_channel)) {
+        pty->terminate();
+    }
+}
+
 TerminalHost *TerminalHost::shell(const QString &dir, QWidget *parent)
 {
     auto *t = new TerminalHost(parent);

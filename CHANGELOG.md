@@ -6,6 +6,17 @@ All notable changes to x3ro deck are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-16
+
+### Added
+
+- Disable a checkout: Settings → Checkouts → General → Enabled. Turning it
+  off, after a confirmation, ends the checkout's agent session and shell tabs
+  along with every process running in them, and stops its containers. Until
+  it is turned back on, nothing starts for it, and its Docker and Agents
+  pages say it is disabled. Neither change needs a restart, and turning it
+  back on starts its agent session again.
+
 ## [0.2.0] - 2026-12-08
 
 ### Added

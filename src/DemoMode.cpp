@@ -13,7 +13,8 @@ struct Fake
     const char *name;
     const char *agent;
 };
-const Fake kCheckouts[] = {{"aurora-web", "claude"}, {"billing-api", "codex"}, {"infra-tools", "claude"}, {"mobile-app", "claude"}};
+const Fake kCheckouts[] = {
+    {"aurora-web", "claude"}, {"billing-api", "codex"}, {"infra-tools", "claude"}, {"mobile-app", "claude"}, {"legacy-portal", "claude"}};
 } // namespace
 
 namespace DemoMode
@@ -27,6 +28,7 @@ Config config()
         cc.name = QLatin1String(f.name);
         cc.path = QStringLiteral("/home/demo/src/") + cc.name;
         cc.agent = QLatin1String(f.agent);
+        cc.enabled = cc.name != QLatin1String("legacy-portal"); // shows the disabled state
         c.checkouts.append(cc);
     }
     for (const char *kind : {"claude", "codex"}) {

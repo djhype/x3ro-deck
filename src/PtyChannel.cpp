@@ -217,6 +217,18 @@ QString PtyChannel::foregroundProcessName() const
     return p ? p->comm : QString();
 }
 
+void PtyChannel::terminate()
+{
+    if (m_pid > 0) {
+        for (const ProcessInfo::Process &p : ProcessInfo::tree(m_pid)) {
+            if (p.pid != m_pid) {
+                kill(static_cast<pid_t>(p.pid), SIGTERM);
+            }
+        }
+    }
+    hangUp();
+}
+
 void PtyChannel::hangUp()
 {
     delete m_readNotifier;

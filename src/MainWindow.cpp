@@ -150,6 +150,9 @@ MainWindow::MainWindow(AppController *app, QWidget *parent)
     agentsPage->setStretchFactor(1, 0);
     m_pages->addWidget(agentsPage);
 
+    // A disabled checkout shows this in place of either page.
+    m_pages->addWidget(quick(QStringLiteral("DisabledCheckout.qml"), m_pages));
+
     body->addWidget(center);
 
     m_rail = quick(QStringLiteral("NeedsYouRail.qml"), body);
@@ -190,6 +193,12 @@ MainWindow::MainWindow(AppController *app, QWidget *parent)
     connect(m_app, &AppController::currentChanged, this, &MainWindow::syncCurrent);
     connect(m_app, &AppController::tabChanged, this, &MainWindow::syncTab);
     connect(m_app, &AppController::agentStateChanged, this, &MainWindow::syncAccents);
+    connect(m_app, &AppController::checkoutEnabledChanged, this, [this](int checkout, bool enabled) {
+        if (!enabled) {
+            closeTerminals(checkout);
+        }
+        syncTab();
+    });
     connect(m_app, &AppController::runInTerminal, this, &MainWindow::runInTerminal);
     connect(m_app, &AppController::focusAgentTerminal, this, [this](int i) {
         if (TerminalHost *t = agentTerminal(i)) {
@@ -265,7 +274,9 @@ void MainWindow::buildShortcuts()
     add(QStringLiteral("toggle-rail"), [this] { m_app->toggleRail(); });
     add(QStringLiteral("new-shell"), [this] {
         m_app->setTab(QStringLiteral("docker"));
-        addShellTab(m_app->currentIndex(), shellTitle())->focusTerminal();
+        if (TerminalHost *t = addShellTab(m_app->currentIndex(), shellTitle())) {
+            t->focusTerminal();
+        }
     });
     add(QStringLiteral("next-attention"), [this] {
         if (m_app->attentionModel()->rowCount() > 0) {
@@ -464,6 +475,9 @@ void MainWindow::openSettings(const QString &page)
     reveal();
     auto *dialog = new SettingsDialog(config, this);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
+    if (m_app->currentIndex() < m_app->checkoutCount()) {
+        dialog->selectCheckout(m_app->checkout(m_app->currentIndex()).cfg.name);
+    }
     dialog->showPage(page);
     const auto fillDependencies = [this, dialog] {
         dialog->setDependencies(m_app->dependencyChecker()->list(), m_app->dependencyChecker()->ready());
@@ -665,7 +679,11 @@ QTabWidget *MainWindow::shellTabs(int checkout)
     plus->setObjectName(QStringLiteral("newTab"));
     plus->setText(QStringLiteral("+"));
     plus->setToolTip(QStringLiteral("New shell (Ctrl+Alt+T)"));
-    connect(plus, &QToolButton::clicked, this, [this, checkout] { addShellTab(checkout, shellTitle())->focusTerminal(); });
+    connect(plus, &QToolButton::clicked, this, [this, checkout] {
+        if (TerminalHost *t = addShellTab(checkout, shellTitle())) {
+            t->focusTerminal();
+        }
+    });
     tabs->setCornerWidget(plus, Qt::TopRightCorner);
     connect(tabs, &QTabWidget::tabCloseRequested, this, [tabs](int i) {
         QWidget *w = tabs->widget(i);
@@ -680,6 +698,9 @@ QTabWidget *MainWindow::shellTabs(int checkout)
 
 TerminalHost *MainWindow::addShellTab(int checkout, const QString &title)
 {
+    if (!m_app->isEnabled(checkout)) {
+        return nullptr;
+    }
     QTabWidget *tabs = shellTabs(checkout);
     const Checkout &c = m_app->checkout(checkout);
     auto *term = TerminalHost::shell(c.cfg.path, tabs);
@@ -703,6 +724,9 @@ TerminalHost *MainWindow::addShellTab(int checkout, const QString &title)
 
 void MainWindow::runInTerminal(int checkout, const QString &title, const QString &command)
 {
+    if (!m_app->isEnabled(checkout)) {
+        return;
+    }
     m_app->setTab(QStringLiteral("docker"));
     QTabWidget *tabs = shellTabs(checkout);
     TerminalHost *target = nullptr;
@@ -716,8 +740,8 @@ void MainWindow::runInTerminal(int checkout, const QString &title, const QString
             break;
         }
     }
-    if (!target) {
-        target = addShellTab(checkout, title);
+    if (!target && !(target = addShellTab(checkout, title))) {
+        return;
     }
     target->sendInput(command + QLatin1Char('\n'));
     target->focusTerminal();
@@ -763,8 +787,14 @@ void MainWindow::syncCurrent()
     if (i >= m_app->checkoutCount()) {
         return;
     }
+    const bool agents = m_app->tab() == QLatin1String("agents");
+    if (!m_app->isEnabled(i)) {
+        m_pages->setCurrentIndex(2);
+        return;
+    }
+    m_pages->setCurrentIndex(agents ? 1 : 0);
     m_shellStack->setCurrentWidget(shellTabs(i));
-    if (m_app->tab() == QLatin1String("agents")) {
+    if (agents) {
         if (TerminalHost *t = agentTerminal(i)) {
             m_agentStack->setCurrentWidget(t);
         }
@@ -774,7 +804,6 @@ void MainWindow::syncCurrent()
 void MainWindow::syncTab()
 {
     const bool agents = m_app->tab() == QLatin1String("agents");
-    m_pages->setCurrentIndex(agents ? 1 : 0);
     syncCurrent();
     if (agents) {
         if (TerminalHost *t = m_agentTerms.value(m_app->currentIndex())) {
@@ -782,6 +811,27 @@ void MainWindow::syncTab()
         }
     }
     updateStatsVisibility();
+}
+
+void MainWindow::closeTerminals(int checkout)
+{
+    // Exit handlers go first, so the agent terminal recreates nothing. Its
+    // session ends with the checkout; a shell tab ends what it started.
+    if (TerminalHost *t = m_agentTerms.take(checkout)) {
+        disconnect(t, nullptr, this, nullptr);
+        m_agentStack->removeWidget(t);
+        delete t;
+    }
+    if (QTabWidget *tabs = m_shellTabs.take(checkout)) {
+        for (int i = 0; i < tabs->count(); ++i) {
+            disconnect(tabs->widget(i), nullptr, this, nullptr);
+            if (auto *t = qobject_cast<TerminalHost *>(tabs->widget(i))) {
+                t->terminate();
+            }
+        }
+        m_shellStack->removeWidget(tabs);
+        delete tabs;
+    }
 }
 
 void MainWindow::syncAccents()

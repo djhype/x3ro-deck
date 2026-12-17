@@ -131,6 +131,7 @@ public:
     const Config &config() const { return m_config; }
     int checkoutCount() const { return static_cast<int>(m_checkouts.size()); }
     const Checkout &checkout(int i) const { return m_checkouts.at(i); }
+    bool isEnabled(int i) const { return i >= 0 && i < m_checkouts.size() && m_checkouts.at(i).cfg.enabled; }
     const AgentProfile &profile(int i) const { return m_config.agent(m_checkouts.at(i).agent.profile); }
     SessionBackend *sessions() const { return m_sessions; }
     DockerClient *docker() const { return m_docker; }
@@ -190,6 +191,7 @@ public:
 
     // Makes sure the checkout's agent session exists. Creating it switches to
     // the checkout's configured agent and, with autostartAgents, starts it.
+    // A disabled checkout gets none and returns false.
     bool ensureAgentSession(int index);
     // Re-reads config.json and applies what can change at runtime. Returns
     // false when the checkout list or the session backend changed, which takes a restart.
@@ -204,6 +206,10 @@ Q_SIGNALS:
     void focusAgentTerminal(int checkout);
     void attentionRaised(const QVariantMap &item);
     void agentStateChanged(int checkout);
+    // A reloaded config turned the checkout on or off. Emitted before a
+    // disabled checkout's session is killed, so the window can drop its
+    // terminals without them recreating it.
+    void checkoutEnabledChanged(int checkout, bool enabled);
     void configChanged();
     void quickCommandsChanged();
     void settingsRequested(const QString &page);
@@ -236,6 +242,8 @@ public:
 
 private:
     void setAgentState(int index, const QString &state);
+    // Ends what a disabled checkout runs: its agent session and its containers.
+    void shutDownCheckout(int index);
     void useProfile(int index, const QString &id);
     void rebuildServices(int index);
     void publishCheckouts();

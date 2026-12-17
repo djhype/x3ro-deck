@@ -389,6 +389,7 @@ Config Config::load(QString *error)
         cc.path = Paths::normalize(o.value(QStringLiteral("path")).toString());
         cc.agent = o.value(QStringLiteral("agent")).toString();
         cc.args = o.value(QStringLiteral("args")).toString().trimmed();
+        cc.enabled = o.value(QStringLiteral("enabled")).toBool(true);
         const QJsonObject compose = o.value(QStringLiteral("compose")).toObject();
         cc.composeUp = compose.value(QStringLiteral("up")).toString().trimmed();
         cc.composeDown = compose.value(QStringLiteral("down")).toString().trimmed();

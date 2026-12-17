@@ -13,6 +13,8 @@ PtyChannel::PtyChannel(QObject *parent)
 
 PtyChannel::~PtyChannel() = default;
 
+void PtyChannel::terminate() { }
+
 bool PtyChannel::start(const QStringList &argv, const QString &dir, int rows, int cols, const QMap<QString, QString> &env, QString *error)
 {
     Q_UNUSED(argv)

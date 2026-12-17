@@ -33,6 +33,7 @@ private Q_SLOTS:
     void v5KeepsTheOldClaudePrompts();
     void freshInstallHasClaudeAndCodex();
     void checkoutQuickCommandsLoad();
+    void checkoutEnabledDefaultsOn();
 
 private:
     QString configFile() const { return m_tmp->path() + QStringLiteral("/x3ro-deck/config.json"); }
@@ -286,6 +287,23 @@ void ConfigMigrationsTest::checkoutQuickCommandsLoad()
     QCOMPARE(c.checkouts.at(0).quickCommands.first().group, QStringLiteral("check"));
     QVERIFY(c.checkouts.at(1).quickCommands.isEmpty());
     QCOMPARE(mergeQuickCommands(c.quickCommands, c.checkouts.at(0).quickCommands).first().command, QStringLiteral("pnpm test"));
+}
+
+void ConfigMigrationsTest::checkoutEnabledDefaultsOn()
+{
+    QVERIFY(QDir().mkpath(m_tmp->path() + QStringLiteral("/x3ro-deck")));
+    QVERIFY(Config::writeJson(
+        QJsonObject{{QStringLiteral("checkouts"),
+                     QJsonArray{QJsonObject{{QStringLiteral("name"), QStringLiteral("on")}, {QStringLiteral("path"), m_tmp->path()}},
+                                QJsonObject{{QStringLiteral("name"), QStringLiteral("off")},
+                                            {QStringLiteral("path"), m_tmp->path()},
+                                            {QStringLiteral("enabled"), false}}}}}));
+    QString error;
+    const Config c = Config::load(&error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(c.checkouts.size(), 2);
+    QVERIFY(c.checkouts.at(0).enabled);
+    QVERIFY(!c.checkouts.at(1).enabled);
 }
 
 QTEST_GUILESS_MAIN(ConfigMigrationsTest)

@@ -34,6 +34,9 @@ public:
     QString foregroundProcessName() const;
     // Valid after closed(): the exit status, or -1 when killed by a signal.
     int exitCode() const { return m_exitCode; }
+    // Ends the program and everything it started, background jobs included,
+    // which a hangup alone may leave running.
+    void terminate();
 
 private:
     void onReadable();
