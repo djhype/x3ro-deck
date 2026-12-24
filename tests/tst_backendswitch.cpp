@@ -10,6 +10,7 @@
 #include "TmuxManager.h"
 
 #include <QFile>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -69,6 +70,36 @@ private Q_SLOTS:
         QVERIFY(both.createSession(QStringLiteral("old"), dir, QString(), {}, shell));
         QVERIFY(daemon->hasSession(QStringLiteral("old")));
         both.killAll();
+    }
+
+    // One backend's sessions alone would make the other's agents look gone.
+    void reportsOnlyWhatBothSaid()
+    {
+        auto *tmux = new TmuxManager;
+        auto *daemon = new DaemonBackend;
+        SwitchingBackend both(daemon, tmux);
+        QSignalSpy panes(&both, &SessionBackend::foregroundProcesses);
+        daemon->startPolling(60000); // answers before it returns
+        QCOMPARE(panes.size(), 0);
+        tmux->startPolling(60000);
+        QTRY_COMPARE_WITH_TIMEOUT(panes.size(), 1, 5000);
+    }
+
+    // tmux installed while the app runs is polled again.
+    void tmuxInstalledLater()
+    {
+        const QByteArray path = qgetenv("PATH");
+        const auto restore = qScopeGuard([&path] { qputenv("PATH", path); });
+        TmuxManager tmux;
+        QSignalSpy panes(&tmux, &SessionBackend::foregroundProcesses);
+        qputenv("PATH", m_tmp.path().toLocal8Bit());
+        tmux.startPolling(100);
+        QTRY_VERIFY_WITH_TIMEOUT(!panes.isEmpty(), 3000); // no tmux, so no sessions
+        qputenv("PATH", path);
+        QVERIFY(tmux.createSession(QStringLiteral("late"), m_tmp.path(), QString(), {}, {QStringLiteral("/bin/sh")}));
+        using Panes = QHash<QString, QStringList>;
+        QTRY_VERIFY_WITH_TIMEOUT(panes.last().at(0).value<Panes>().contains(QStringLiteral("late")), 5000);
+        tmux.killAll();
     }
 
     // A poll that was under way when a session was renamed, or one backend's

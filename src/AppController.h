@@ -6,6 +6,7 @@
 #include "AgentBus.h"
 #include "CheckoutChanges.h"
 #include "Config.h"
+#include "ConfigWatcher.h"
 #include "Dependencies.h"
 #include "DockerClient.h"
 #include "GitWatcher.h"
@@ -18,10 +19,13 @@
 #include "Worktrees.h"
 
 #include <QDateTime>
+#include <QElapsedTimer>
 #include <QObject>
 #include <QSet>
 #include <QTimer>
 #include <QVariantMap>
+
+#include <functional>
 
 struct AgentInfo
 {
@@ -146,22 +150,22 @@ public:
     DockerClient *docker() const { return m_docker; }
     // Finds the ports processes in each checkout listen on (every 3 s once started).
     void scanListeningPorts();
-    // How a change of sessionBackend treats sessions in the old backend; both
-    // take effect at the next start.
+    // How a change of sessionBackend treats sessions in the old backend.
     enum class BackendSwitch {
-        Plain, // no old sessions to care about
         Finish, // old sessions keep running there until they exit
         Restart, // old sessions end now; their agents continue in the new backend
     };
-    void switchBackend(const QString &to, BackendSwitch how);
-    bool hasAnySession() const;
+    // Asks before a hand edit of config.json ends running work. Without one
+    // such an edit is not applied.
+    void setConfirm(std::function<bool(const ChangeQuestion &)> confirm) { m_confirm = std::move(confirm); }
+    // Whether switching to this backend leaves sessions behind in another.
+    bool leavesSessions(const QString &to) const;
     static SessionBackend *makeBackend(const QString &kind, QObject *parent);
     // --demo: invented checkouts and states (DemoMode.h); call before construction.
     static void enableDemo() { s_demo = true; }
     static bool demo() { return s_demo; }
     static SessionBackend *createBackend(const QString &kind, QObject *parent);
     static inline const QString kLegacyBackendKey = QStringLiteral("sessions/legacyBackend");
-    static inline const QString kResumeKey = QStringLiteral("sessions/resume");
     // The imported terminal settings. Their shell runs in new agent sessions
     // as well as in shell tabs.
     TerminalSettings *terminalSettings() const { return m_terminalSettings; }
@@ -195,7 +199,7 @@ public:
     void setWelcomeFolder(const QString &dir);
     Q_INVOKABLE void toggleWelcomeCandidate(int index);
     Q_INVOKABLE void cancelWelcome();
-    // Writes the picked checkouts to config.json; welcomeFinished() follows.
+    // Writes the picked checkouts to config.json and loads them.
     Q_INVOKABLE void finishWelcome();
 
     // Makes sure the checkout's agent session exists. Creating it switches to
@@ -204,8 +208,13 @@ public:
     bool ensureAgentSession(int index);
     // Re-reads config.json and applies it, the checkout list included. A file
     // with anything wrong is refused: the running config stays, configError
-    // says why, and it returns false.
-    bool reloadConfig();
+    // says why, and it returns false. `how` matters when sessionBackend changed.
+    bool reloadConfig(BackendSwitch how = BackendSwitch::Finish);
+    // Looks for the external programs again, in a fresh login shell too.
+    Q_INVOKABLE void recheckDependencies();
+    // The same while something is missing, at a pace fit for every time the
+    // user comes back to the window.
+    void recheckMissing();
 
 Q_SIGNALS:
     void currentChanged();
@@ -231,8 +240,6 @@ Q_SIGNALS:
     void dependenciesChanged();
     void welcomeChanged();
     void welcomeFolderRequested();
-    // The checkouts are written; the window restarts to load them.
-    void welcomeFinished();
     void welcomeFailed(const QString &error);
 
 private:
@@ -264,6 +271,15 @@ private:
     // Sessions follow their renamed checkouts, whose names may also swap.
     void renameSessions(QList<Checkout> &checkouts);
     void watchCheckout(const Checkout &c);
+    // The backend whose sessions a switch to `to` leaves behind: during a
+    // switch back, the ones already in `to` stay where they are.
+    SessionBackend *backendLeftFor(const QString &to) const;
+    // Replaces m_sessions after sessionBackend changed. Returns the ids of the
+    // checkouts whose sessions it ended.
+    QStringList swapBackend(const QString &from, BackendSwitch how);
+    void onDependencies();
+    // config.json was edited outside the app.
+    void onConfigEdited();
     // Creates the session with the current profile, started as `resume` or autostart say.
     bool createAgentSession(int index, bool resume);
     // Returns whether the profile changed; useProfile() also publishes it.
@@ -299,6 +315,13 @@ private:
     QuickCommands *m_quick;
     PortProbe *m_probe;
     bool m_started = false;
+    ConfigWatcher *m_configFile;
+    std::function<bool(const ChangeQuestion &)> m_confirm;
+    bool m_confirming = false;
+    // What was missing at the last look, for what waits on it.
+    bool m_ghMissing = false;
+    bool m_sessionsMissing = false;
+    QElapsedTimer m_lastProbe;
     QList<Worktrees::Candidate> m_welcome;
     VariantListModel *m_checkoutModel;
     VariantListModel *m_serviceModel;

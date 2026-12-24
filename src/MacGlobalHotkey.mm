@@ -65,9 +65,7 @@ public:
     }
     ~MacGlobalHotkey() override
     {
-        for (EventHotKeyRef ref : std::as_const(m_refs)) {
-            UnregisterEventHotKey(ref);
-        }
+        unregisterAll();
         if (m_handler) {
             RemoveEventHandler(m_handler);
         }
@@ -77,6 +75,30 @@ public:
     {
         const EventTypeSpec pressed{kEventClassKeyboard, kEventHotKeyPressed};
         InstallApplicationEventHandler(&MacGlobalHotkey::onEvent, 1, &pressed, this, &m_handler);
+        registerAll();
+    }
+
+protected:
+    void rebound() override
+    {
+        if (m_handler) {
+            unregisterAll();
+            registerAll();
+        }
+    }
+
+private:
+    void unregisterAll()
+    {
+        for (EventHotKeyRef ref : std::as_const(m_refs)) {
+            UnregisterEventHotKey(ref);
+        }
+        m_refs.clear();
+        m_ids.clear();
+    }
+
+    void registerAll()
+    {
         UInt32 next = 1;
         for (const Hotkey &h : std::as_const(m_hotkeys)) {
             if (h.sequence.isEmpty()) {
@@ -101,7 +123,6 @@ public:
         }
     }
 
-private:
     static OSStatus onEvent(EventHandlerCallRef, EventRef event, void *data)
     {
         EventHotKeyID id{};

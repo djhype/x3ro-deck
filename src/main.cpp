@@ -10,7 +10,6 @@
 
 #include <QApplication>
 #include <QFileInfo>
-#include <QProcess>
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QTimer>
@@ -58,10 +57,6 @@ int main(int argc, char *argv[])
     QApplication::setApplicationVersion(QStringLiteral("0.1.0"));
     QApplication::setQuitOnLastWindowClosed(false);
 
-    // Resolved now, while it still names the file: `cmake --install` replaces
-    // the binary under a running instance, and a restart should run the new one.
-    const QString executable = QApplication::applicationFilePath();
-
     // --demo: made-up data for screenshots. It skips the single-instance
     // guard and keeps QSettings in a temporary folder, so it neither talks to
     // a running X3RO Deck nor touches ~/.config/x3ro-deck.
@@ -96,7 +91,6 @@ int main(int argc, char *argv[])
     }
 
     int exitCode = 0;
-    bool restart = false;
     {
         AppController controller;
         MainWindow window(&controller);
@@ -135,13 +129,6 @@ int main(int argc, char *argv[])
             });
         }
         exitCode = app.exec();
-        restart = window.restartRequested();
-    }
-    // The hook socket closed with the controller; with the instance lock
-    // released too, the new instance gets both.
-    if (restart) {
-        instance.release();
-        QProcess::startDetached(executable, {});
     }
     return exitCode;
 }

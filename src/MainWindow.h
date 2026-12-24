@@ -3,13 +3,14 @@
 
 #pragma once
 
+#include "AppController.h"
+
 #include <QElapsedTimer>
 #include <QHash>
 #include <QJsonObject>
 #include <QMainWindow>
 #include <QPointer>
 
-class AppController;
 class GlobalHotkey;
 class Notifier;
 class QMenu;
@@ -23,7 +24,6 @@ class AboutDialog;
 class SettingsDialog;
 class TerminalHost;
 class TrayIcon;
-struct CheckoutConfig;
 
 class MainWindow : public QMainWindow
 {
@@ -42,8 +42,6 @@ public:
     // The theme editor over Settings → General; empty edits the configured theme.
     void editTheme(const QString &id);
     void openAbout();
-    // Set when the app quit to start again; main() relaunches it.
-    bool restartRequested() const { return m_restart; }
 
 protected:
     void closeEvent(QCloseEvent *event) override;
@@ -64,8 +62,11 @@ private:
     void closeTerminals(const QString &id);
     // The welcome screen while there are no checkouts, else the layout.
     void syncWelcome();
-    // Asks before `next` ends running work; true to go ahead.
-    bool confirmChanges(const QList<CheckoutConfig> &next, QWidget *parent);
+    // Asks before checkout changes end running work; true to go ahead.
+    bool confirmChanges(const ChangeQuestion &question, QWidget *parent);
+    // Asks what a switch to the backend `to` does with the sessions left behind.
+    bool confirmBackend(const QString &to, QWidget *parent);
+    void applyConfig();
     void syncTab();
     void syncAccents();
     void notify(const QVariantMap &item);
@@ -85,7 +86,6 @@ private:
     QString m_trayMessageItem; // the attention item the last tray message shows
     // Quits after asking whether the agent sessions should stop too.
     void confirmQuit();
-    void restart();
 
     AppController *m_app;
     QQmlEngine *m_engine;
@@ -108,8 +108,9 @@ private:
     QString m_notificationToken;
     QPointer<SettingsDialog> m_settings;
     QPointer<AboutDialog> m_about;
+    // The answer confirmBackend() got, for the save that follows.
+    AppController::BackendSwitch m_backendSwitch = AppController::BackendSwitch::Finish;
     bool m_quitting = false;
     bool m_confirmingQuit = false;
-    bool m_restart = false;
     QElapsedTimer m_deactivated;
 };

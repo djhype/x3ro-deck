@@ -331,6 +331,16 @@ void TmuxManager::poll()
         Q_EMIT foregroundProcesses(out);
         proc->deleteLater();
     });
+    connect(proc, &QProcess::errorOccurred, this, [this, proc](QProcess::ProcessError error) {
+        if (error != QProcess::FailedToStart) {
+            return; // finished() follows
+        }
+        // No tmux, so no sessions; it may be installed before the next poll.
+        proc->deleteLater();
+        m_pollInFlight = false;
+        m_pollStale = false;
+        Q_EMIT foregroundProcesses({});
+    });
     // Colons, not tabs, separate fields: tmux before 3.5 prints tabs in -F
     // output as '_'.
     proc->start(QStringLiteral("tmux"),

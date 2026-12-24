@@ -34,8 +34,13 @@ public:
 
     // Rebuilds the list from the config and re-resolves it.
     void setConfig(const Config &config);
-    // Reads the login shell's PATH in the background, then re-resolves.
+    // Reads the login shell's PATH in the background, then re-resolves. A
+    // probe that fails leaves the last PATH it found.
     void probeLoginPath(const QStringList &shell);
+    // Looks for every program again on the PATHs already known; emits
+    // changed() only if one came or went.
+    void refresh();
+    bool anyMissing() const;
 
     const QList<Dependency> &list() const { return m_list; }
     // Until the login shell's PATH is known, nothing counts as missing.
@@ -60,6 +65,8 @@ Q_SIGNALS:
     void changed();
 
 private:
+    // Returns whether any path changed.
+    bool resolveAll();
     void check();
 
     QList<Dependency> m_list;
@@ -67,4 +74,5 @@ private:
     QString m_loginPath;
     bool m_ready = false;
     QProcess *m_probe = nullptr;
+    QStringList m_probedShell;
 };

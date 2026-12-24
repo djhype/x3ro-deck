@@ -27,6 +27,7 @@
 #include <QPointer>
 #include <QPushButton>
 #include <QQuickWidget>
+#include <QRadioButton>
 #include <QStackedWidget>
 #include <QTabWidget>
 #include <QTemporaryDir>
@@ -47,6 +48,10 @@ private Q_SLOTS:
     void movedCheckoutOpensInTheNewFolder();
     void lastRemovalShowsTheWelcomeScreen();
     void settingsAskBeforeRemoving();
+    void settingsSwitchTheBackend();
+    void welcomeFinishShowsTheLayout();
+    void handEditAsksInTheWindow();
+    void settingsAskBeforeOverwritingAnEdit();
 
 private:
     static bool daemon() { return qEnvironmentVariable("X3RO_DECK_TEST_BACKEND") == QLatin1String("daemon"); }
@@ -61,8 +66,8 @@ private:
     TerminalHost *shell() const;
     TerminalHost *agent() const;
     static bool shows(TerminalHost *host, const QString &text);
-    // Answers the next message box with the button of this text; "" records only.
-    void answer(const QString &button);
+    // Answers the next message box with the button of this text.
+    void answer(const QString &button, int tries = 100);
 
     std::unique_ptr<QTemporaryDir> m_tmp;
     std::unique_ptr<FakeEngine> m_engine;
@@ -156,12 +161,16 @@ bool MainWindowTest::shows(TerminalHost *host, const QString &text)
     return false;
 }
 
-void MainWindowTest::answer(const QString &button)
+void MainWindowTest::answer(const QString &button, int tries)
 {
-    QTimer::singleShot(200, this, [this, button] {
+    QTimer::singleShot(50, this, [this, button, tries] {
         auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
         if (!box) {
-            m_asked.append(QStringLiteral("(no question)"));
+            if (tries > 0) {
+                answer(button, tries - 1);
+            } else {
+                m_asked.append(QStringLiteral("(no question)"));
+            }
             return;
         }
         m_asked.append(box->text());
@@ -317,6 +326,82 @@ void MainWindowTest::settingsAskBeforeRemoving()
     // Applied at once, with no word of a restart.
     QTest::qWait(300);
     QVERIFY(!QApplication::activeModalWidget());
+}
+
+void MainWindowTest::settingsSwitchTheBackend()
+{
+    open({entry(QStringLiteral("b"), dir(QStringLiteral("b")))});
+    m_app->setTab(QStringLiteral("agents"));
+    const QPointer<TerminalHost> term = agent();
+    QVERIFY(term);
+    const QString other = daemon() ? QStringLiteral("tmux") : QStringLiteral("daemon");
+    m_window->openSettings(QStringLiteral("general"));
+    const QPointer<SettingsDialog> settings = m_window->findChild<SettingsDialog *>();
+    QVERIFY(settings);
+    for (QRadioButton *b : settings->findChildren<QRadioButton *>()) {
+        if (b->text().contains(daemon() ? QStringLiteral("tmux") : QStringLiteral("daemon"))) {
+            b->setChecked(true);
+        }
+    }
+    QCOMPARE(settings->config().value(QStringLiteral("sessionBackend")).toString(), other);
+
+    // Cancel goes back to the form.
+    answer(QStringLiteral("Cancel"));
+    settings->accept();
+    QCOMPARE(m_asked.size(), 1);
+    QVERIFY(m_asked.first().startsWith(QStringLiteral("Agent sessions are still running in")));
+    QVERIFY(settings->isVisible());
+    QVERIFY(m_app->config().sessionBackend != other);
+
+    m_asked.clear();
+    answer(QStringLiteral("Restart agents now"));
+    settings->accept();
+    QCOMPARE(m_asked.size(), 1);
+    QCOMPARE(m_app->config().sessionBackend, other);
+    // The same terminal comes back, attached to the new backend's session.
+    QTRY_VERIFY_WITH_TIMEOUT(!term->isAlive(), 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(term->isAlive(), 5000);
+    m_app->sessions()->submit(QStringLiteral("b"), QStringLiteral("echo over-\"\"here"));
+    QTRY_VERIFY_WITH_TIMEOUT(shows(term, QStringLiteral("over-here")), 5000);
+}
+
+void MainWindowTest::welcomeFinishShowsTheLayout()
+{
+    open({});
+    auto *frame = qobject_cast<QStackedWidget *>(m_window->centralWidget());
+    QWidget *welcome = frame->currentWidget();
+    m_app->setWelcomeFolder(dir(QStringLiteral("a")));
+    m_app->finishWelcome();
+    QVERIFY(frame->currentWidget() != welcome);
+    QVERIFY(shell() && shell()->isAlive());
+}
+
+void MainWindowTest::handEditAsksInTheWindow()
+{
+    const QJsonObject a = entry(QStringLiteral("a"), dir(QStringLiteral("a")));
+    open({a, entry(QStringLiteral("b"), dir(QStringLiteral("b")))});
+    answer(QStringLiteral("Cancel"));
+    writeConfig({a});
+    QTRY_COMPARE_WITH_TIMEOUT(m_asked, QStringList{QStringLiteral("Remove b?")}, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(!m_app->configError().isEmpty(), 5000);
+    QCOMPARE(m_app->checkoutCount(), 2);
+}
+
+void MainWindowTest::settingsAskBeforeOverwritingAnEdit()
+{
+    const QJsonObject a = entry(QStringLiteral("a"), dir(QStringLiteral("a")));
+    open({a});
+    m_window->openSettings(QStringLiteral("general"));
+    const QPointer<SettingsDialog> settings = m_window->findChild<SettingsDialog *>();
+    QVERIFY(settings);
+    writeConfig({a, entry(QStringLiteral("b"), dir(QStringLiteral("b")))});
+    QTRY_COMPARE_WITH_TIMEOUT(m_app->checkoutCount(), 2, 5000);
+
+    answer(QStringLiteral("Cancel"));
+    settings->accept();
+    QCOMPARE(m_asked, QStringList{QStringLiteral("config.json changed while Settings was open.")});
+    QVERIFY(settings->isVisible());
+    QCOMPARE(m_app->checkoutCount(), 2);
 }
 
 QTEST_MAIN(MainWindowTest)

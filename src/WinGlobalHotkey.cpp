@@ -56,15 +56,37 @@ public:
     }
     ~WinGlobalHotkey() override
     {
-        for (auto it = m_ids.cbegin(); it != m_ids.cend(); ++it) {
-            UnregisterHotKey(nullptr, it.key());
-        }
+        unregisterAll();
         QCoreApplication::instance()->removeNativeEventFilter(this);
     }
 
     void start() override
     {
         QCoreApplication::instance()->installNativeEventFilter(this);
+        m_started = true;
+        registerAll();
+    }
+
+protected:
+    void rebound() override
+    {
+        if (m_started) {
+            unregisterAll();
+            registerAll();
+        }
+    }
+
+private:
+    void unregisterAll()
+    {
+        for (auto it = m_ids.cbegin(); it != m_ids.cend(); ++it) {
+            UnregisterHotKey(nullptr, it.key());
+        }
+        m_ids.clear();
+    }
+
+    void registerAll()
+    {
         int next = 1;
         for (const Hotkey &h : std::as_const(m_hotkeys)) {
             if (h.sequence.isEmpty()) {
@@ -86,6 +108,7 @@ public:
         }
     }
 
+public:
     bool nativeEventFilter(const QByteArray &type, void *message, qintptr *) override
     {
         if (type != "windows_generic_MSG") {
@@ -105,6 +128,7 @@ public:
 
 private:
     QHash<int, QString> m_ids;
+    bool m_started = false;
 };
 } // namespace
 

@@ -47,6 +47,8 @@ private:
     SessionBackend *m_legacy;
     QHash<QString, QStringList> m_primaryPanes;
     QHash<QString, QStringList> m_legacyPanes;
+    bool m_primaryPolled = false;
+    bool m_legacyPolled = false;
     bool m_drained = false;
     int m_emptyPolls = 0;
 };

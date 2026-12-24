@@ -108,7 +108,16 @@ private Q_SLOTS:
             QSKIP("git is not available");
         }
         setConfigHome(config.path());
-        qputenv("TMUX_TMPDIR", tmp.path().toUtf8());
+        // Finish loads the checkouts at once. No daemon, so no session and
+        // no agent of this machine's starts for them.
+        qputenv("X3RO_DECK_SESSIOND_SOCKET", QFile::encodeName(tmp.filePath(QStringLiteral("s.sock"))));
+        qputenv("X3RO_DECK_SESSIOND_BIN", QFile::encodeName(tmp.filePath(QStringLiteral("none"))));
+        QVERIFY(QDir().mkpath(QFileInfo(Config::configPath()).path()));
+        {
+            QFile f(Config::configPath());
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(R"({"configVersion": 6, "autostartAgents": false, "sessionBackend": "daemon"})");
+        }
         {
             AppController app;
             QVERIFY(app.firstRun());
@@ -128,9 +137,11 @@ private Q_SLOTS:
             }
 
             app.setWelcomeFolder(repo.at(0));
-            QSignalSpy finished(&app, &AppController::welcomeFinished);
+            QSignalSpy failed(&app, &AppController::welcomeFailed);
             app.finishWelcome();
-            QCOMPARE(finished.size(), 1);
+            QCOMPARE(failed.size(), 0);
+            QVERIFY(!app.firstRun());
+            QCOMPARE(app.checkoutCount(), 2);
         }
         AppController reloaded;
         QVERIFY(!reloaded.firstRun());

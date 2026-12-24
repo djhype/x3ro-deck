@@ -158,6 +158,7 @@ Rectangle {
             Notice {
                 width: parent.width
                 notice: cur.agentMissing || ({})
+                onActivated: app.recheckDependencies()
             }
 
             Notice {

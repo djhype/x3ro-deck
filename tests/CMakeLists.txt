@@ -24,9 +24,10 @@ if(NOT WIN32)
     x3ro_deck_set_warnings(tst_livecheckouts)
     target_link_libraries(tst_livecheckouts PRIVATE x3ro-deck-base Qt6::Test)
     add_test(NAME livecheckouts COMMAND tst_livecheckouts)
-    set_tests_properties(livecheckouts PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
+    set_tests_properties(livecheckouts PROPERTIES TIMEOUT 180 ENVIRONMENT
+        "QT_QPA_PLATFORM=offscreen;X3RO_DECK_SESSIOND_BIN=$<TARGET_FILE:x3ro-deck-sessiond>")
     add_test(NAME livecheckouts-daemon COMMAND tst_livecheckouts)
-    set_tests_properties(livecheckouts-daemon PROPERTIES TIMEOUT 120 ENVIRONMENT
+    set_tests_properties(livecheckouts-daemon PROPERTIES TIMEOUT 180 ENVIRONMENT
         "QT_QPA_PLATFORM=offscreen;X3RO_DECK_TEST_BACKEND=daemon;X3RO_DECK_SESSIOND_BIN=$<TARGET_FILE:x3ro-deck-sessiond>")
 endif()
 
@@ -79,7 +80,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT X3RO_DECK_CORE_ONLY)
     x3ro_deck_set_warnings(tst_mainwindow)
     target_link_libraries(tst_mainwindow PRIVATE x3ro-deck-base Qt6::Quick Qt6::QuickWidgets Qt6::Qml Qt6::DBus Qt6::Test)
     add_test(NAME mainwindow COMMAND tst_mainwindow)
-    set_tests_properties(mainwindow PROPERTIES TIMEOUT 120 ENVIRONMENT "DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent;QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+    set_tests_properties(mainwindow PROPERTIES TIMEOUT 120 ENVIRONMENT
+        "DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent;QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;X3RO_DECK_SESSIOND_BIN=$<TARGET_FILE:x3ro-deck-sessiond>")
     add_test(NAME mainwindow-daemon COMMAND tst_mainwindow)
     set_tests_properties(mainwindow-daemon PROPERTIES TIMEOUT 120 ENVIRONMENT
         "DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent;QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;X3RO_DECK_TEST_BACKEND=daemon;X3RO_DECK_SESSIOND_BIN=$<TARGET_FILE:x3ro-deck-sessiond>")

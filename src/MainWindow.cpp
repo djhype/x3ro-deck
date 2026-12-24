@@ -176,7 +176,6 @@ MainWindow::MainWindow(AppController *app, QWidget *parent)
         const QString dir = QFileDialog::getExistingDirectory(this, QStringLiteral("Choose a checkout"), QDir::homePath());
         m_app->setWelcomeFolder(dir);
     });
-    connect(m_app, &AppController::welcomeFinished, this, &MainWindow::restart);
     connect(m_app, &AppController::welcomeFailed, this, [this](const QString &error) {
         QMessageBox::warning(this, QStringLiteral("X3RO Deck"), QStringLiteral("Could not save the checkouts.\n\n%1").arg(error));
     });
@@ -189,6 +188,7 @@ MainWindow::MainWindow(AppController *app, QWidget *parent)
         sp->restoreState(settings.value(QStringLiteral("splitter/") + sp->objectName()).toByteArray());
     }
 
+    connect(m_app, &AppController::configChanged, this, &MainWindow::applyConfig);
     connect(m_app, &AppController::currentChanged, this, &MainWindow::syncCurrent);
     connect(m_app, &AppController::tabChanged, this, &MainWindow::syncTab);
     connect(m_app, &AppController::agentStateChanged, this, &MainWindow::syncAccents);
@@ -199,6 +199,11 @@ MainWindow::MainWindow(AppController *app, QWidget *parent)
         if (TerminalHost *t = agentTerminal(i)) {
             QTimer::singleShot(0, t, &TerminalHost::focusTerminal);
         }
+    });
+    m_app->setConfirm([this](const ChangeQuestion &question) {
+        ChangeQuestion q = question;
+        q.details.prepend(QStringLiteral("config.json was edited. "));
+        return confirmChanges(q, m_settings ? static_cast<QWidget *>(m_settings) : this);
     });
     m_notifier = Notifier::create(this);
     connect(m_notifier, &Notifier::activationToken, this, [this](const QString &, const QString &token) { m_notificationToken = token; });
@@ -294,7 +299,8 @@ void MainWindow::buildShortcuts()
 #endif
 
     // The binding is the portal's preferred trigger the first time; after
-    // that the desktop's own shortcut settings own it.
+    // that the desktop's own shortcut settings own it. Elsewhere
+    // applyShortcuts() rebinds it.
     m_hotkeys = GlobalHotkey::create(this);
     for (const Shortcuts::Action &a : Shortcuts::actions()) {
         if (a.global) {
@@ -370,6 +376,13 @@ void MainWindow::applyShortcuts()
             reserved.append(seq);
         }
     }
+    if (m_hotkeys) {
+        for (const Shortcuts::Action &a : Shortcuts::actions()) {
+            if (a.global) {
+                m_hotkeys->rebind(a.id, keys.value(a.id));
+            }
+        }
+    }
     // The terminals hand these to the window instead of the program in them.
     TerminalHost::setAppShortcuts(reserved);
 }
@@ -430,13 +443,6 @@ void MainWindow::confirmQuit()
     qApp->quit();
 }
 
-void MainWindow::restart()
-{
-    m_restart = true;
-    m_quitting = true;
-    qApp->quit();
-}
-
 void MainWindow::openAbout()
 {
     if (m_about) {
@@ -488,8 +494,26 @@ void MainWindow::openSettings(const QString &page)
         dialog->setDependencies(m_app->dependencyChecker()->list(), m_app->dependencyChecker()->ready());
     };
     fillDependencies();
+    m_app->recheckDependencies();
     connect(m_app, &AppController::dependenciesChanged, dialog, fillDependencies);
-    dialog->setConfirm([this, dialog](const QJsonObject &next) { return confirmChanges(Config::parse(next).checkouts, dialog); });
+    dialog->setConfirm([this, dialog, opened = ConfigWatcher::read()](const QJsonObject &next) {
+        // Saving writes the whole file, so an edit made meanwhile would be lost.
+        if (ConfigWatcher::read() != opened) {
+            QMessageBox box(dialog);
+            box.setIcon(QMessageBox::Warning);
+            box.setWindowTitle(QStringLiteral("Settings"));
+            box.setText(QStringLiteral("config.json changed while Settings was open."));
+            box.setInformativeText(QStringLiteral("Saving replaces those changes with what Settings shows."));
+            QPushButton *save = box.addButton(QStringLiteral("Save anyway"), QMessageBox::DestructiveRole);
+            box.setDefaultButton(box.addButton(QMessageBox::Cancel));
+            box.exec();
+            if (box.clickedButton() != save) {
+                return false;
+            }
+        }
+        const Config c = Config::parse(next);
+        return confirmChanges(m_app->questionFor(c.checkouts), dialog) && confirmBackend(c.sessionBackend, dialog);
+    });
     connect(dialog, &QDialog::accepted, this, [this, dialog] { applySettings(dialog->config()); });
     connect(dialog, &SettingsDialog::aboutRequested, this, &MainWindow::openAbout);
     // The theme picker previews live; Cancel puts the saved theme back.
@@ -523,9 +547,8 @@ void MainWindow::selectTheme()
     m_theme->select(c.theme, c.themeLight, c.themeDark);
 }
 
-bool MainWindow::confirmChanges(const QList<CheckoutConfig> &next, QWidget *parent)
+bool MainWindow::confirmChanges(const ChangeQuestion &q, QWidget *parent)
 {
-    const ChangeQuestion q = m_app->questionFor(next);
     if (!q.needed()) {
         return true;
     }
@@ -540,47 +563,47 @@ bool MainWindow::confirmChanges(const QList<CheckoutConfig> &next, QWidget *pare
     return box.clickedButton() == go;
 }
 
+bool MainWindow::confirmBackend(const QString &to, QWidget *parent)
+{
+    m_backendSwitch = AppController::BackendSwitch::Finish;
+    // Sessions cannot move between backends.
+    const QString from = m_app->config().sessionBackend;
+    if (to == from || !m_app->leavesSessions(to)) {
+        return true;
+    }
+    QMessageBox box(parent);
+    box.setIcon(QMessageBox::Question);
+    box.setWindowTitle(QStringLiteral("Switch session backend"));
+    box.setText(QStringLiteral("Agent sessions are still running in %1.")
+                    .arg(from == QLatin1String("daemon") ? QStringLiteral("the x3ro deck daemon") : QStringLiteral("tmux")));
+    box.setInformativeText(
+        QStringLiteral("Let them finish: they keep running where they are until they exit, and new sessions start in the new backend.\n\n"
+                       "Restart agents now: they end now and each agent continues its conversation in the new backend."));
+    QPushButton *finish = box.addButton(QStringLiteral("Let running sessions finish"), QMessageBox::AcceptRole);
+    QPushButton *restartNow = box.addButton(QStringLiteral("Restart agents now"), QMessageBox::DestructiveRole);
+    box.addButton(QMessageBox::Cancel);
+    box.setDefaultButton(finish);
+    box.exec();
+    if (box.clickedButton() == restartNow) {
+        m_backendSwitch = AppController::BackendSwitch::Restart;
+        return true;
+    }
+    return box.clickedButton() == finish;
+}
+
 void MainWindow::applySettings(const QJsonObject &config)
 {
-    // Sessions cannot move between backends, so a switch asks what happens to
-    // the ones still running, and then restarts.
-    const QString backend = config.value(QStringLiteral("sessionBackend")).toString();
-    const bool switching = !backend.isEmpty() && backend != m_app->config().sessionBackend;
-    AppController::BackendSwitch how = AppController::BackendSwitch::Plain;
-    if (switching && m_app->hasAnySession()) {
-        QMessageBox box(this);
-        box.setIcon(QMessageBox::Question);
-        box.setWindowTitle(QStringLiteral("Switch session backend"));
-        box.setText(QStringLiteral("Agent sessions are still running in %1.")
-                        .arg(m_app->config().sessionBackend == QLatin1String("daemon") ? QStringLiteral("the x3ro deck daemon")
-                                                                                       : QStringLiteral("tmux")));
-        box.setInformativeText(QStringLiteral(
-            "Let them finish: they keep running where they are until they exit, and new sessions start in the new backend.\n\n"
-            "Restart agents now: they end now and each agent continues its conversation in the new backend."));
-        QPushButton *finish = box.addButton(QStringLiteral("Let running sessions finish"), QMessageBox::AcceptRole);
-        QPushButton *restartNow = box.addButton(QStringLiteral("Restart agents now"), QMessageBox::DestructiveRole);
-        box.addButton(QMessageBox::Cancel);
-        box.setDefaultButton(finish);
-        box.exec();
-        if (box.clickedButton() == finish) {
-            how = AppController::BackendSwitch::Finish;
-        } else if (box.clickedButton() == restartNow) {
-            how = AppController::BackendSwitch::Restart;
-        } else {
-            return;
-        }
-    }
     QString error;
     if (!Config::writeJson(config, &error)) {
         QMessageBox::warning(this, QStringLiteral("Settings"), QStringLiteral("Could not save the settings.\n\n%1").arg(error));
         return;
     }
-    if (switching) {
-        m_app->switchBackend(backend, how);
-        restart();
-        return;
-    }
-    m_app->reloadConfig();
+    m_app->reloadConfig(m_backendSwitch);
+}
+
+// The parts of a reloaded config that live in the window.
+void MainWindow::applyConfig()
+{
     selectTheme();
     applyShortcuts();
     TerminalHost::setScrollbackLines(m_app->config().terminalScrollback);
@@ -609,8 +632,12 @@ void MainWindow::toggleFromTray()
 void MainWindow::changeEvent(QEvent *event)
 {
     QMainWindow::changeEvent(event);
-    if (event->type() == QEvent::ActivationChange && !isActiveWindow()) {
-        m_deactivated.start();
+    if (event->type() == QEvent::ActivationChange) {
+        if (isActiveWindow()) {
+            m_app->recheckMissing();
+        } else {
+            m_deactivated.start();
+        }
     }
 }
 

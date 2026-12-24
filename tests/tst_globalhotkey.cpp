@@ -83,6 +83,7 @@ private Q_SLOTS:
     void triggerFormat();
     void firstRunBindsThenActivates();
     void boundShortcutIsNotBoundAgain();
+    void rebindBeforeTheFirstBinding();
     void missingPortalWarnsOnce();
 
 private:
@@ -158,6 +159,22 @@ void GlobalHotkeyTest::boundShortcutIsNotBoundAgain()
         }(),
         5000);
     QCOMPARE(m_portal->bindCalls, 0);
+}
+
+// The first binding suggests the newest keys; from then on the desktop owns them.
+void GlobalHotkeyTest::rebindBeforeTheFirstBinding()
+{
+    m_portal->bound.clear();
+    m_portal->bindCalls = 0;
+    PortalGlobalHotkey hotkeys;
+    hotkeys.add(QStringLiteral("toggle-window"), QString(), QKeySequence(Qt::META | Qt::ALT | Qt::Key_H));
+    hotkeys.start();
+    hotkeys.rebind(QStringLiteral("toggle-window"), QKeySequence(Qt::CTRL | Qt::Key_F9));
+    QTRY_COMPARE(m_portal->bindCalls, 1);
+    QCOMPARE(m_portal->lastBind.at(0).properties.value(QStringLiteral("preferred_trigger")).toString(), QStringLiteral("CTRL+F9"));
+    hotkeys.rebind(QStringLiteral("toggle-window"), QKeySequence(Qt::CTRL | Qt::Key_F8));
+    QTest::qWait(200);
+    QCOMPARE(m_portal->bindCalls, 1);
 }
 
 namespace

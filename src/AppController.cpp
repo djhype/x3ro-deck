@@ -21,6 +21,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
+#include <QScopedValueRollback>
 #include <QSettings>
 #include <QUrl>
 #include <QUuid>
@@ -56,6 +57,8 @@ bool isUp(const ContainerInfo &c)
 {
     return c.health == QLatin1String("healthy") || c.health == QLatin1String("running");
 }
+
+constexpr int kPanePollMs = 3000;
 
 // Completed one-shot containers are neither up nor a problem, so totals skip them.
 bool counts(const ContainerInfo &c)
@@ -251,34 +254,43 @@ SessionBackend *AppController::createBackend(const QString &kind, QObject *paren
     return both;
 }
 
-void AppController::switchBackend(const QString &to, BackendSwitch how)
+SessionBackend *AppController::backendLeftFor(const QString &to) const
 {
-    QSettings settings;
-    if (how == BackendSwitch::Restart) {
-        QStringList resume;
-        for (const Checkout &c : std::as_const(m_checkouts)) {
-            if (c.agent.running) {
-                resume.append(c.cfg.name);
-            }
-        }
-        settings.setValue(kResumeKey, resume);
-        settings.remove(kLegacyBackendKey);
-        m_sessions->killAll();
-    } else if (how == BackendSwitch::Finish) {
-        // A switch during a switch keeps the oldest sessions' backend only
-        // when it is not the one switched to.
-        auto *both = qobject_cast<SwitchingBackend *>(m_sessions);
-        const QString old = both && settings.value(kLegacyBackendKey).toString() != to ? settings.value(kLegacyBackendKey).toString()
-                                                                                       : m_config.sessionBackend;
-        if (old != to) {
-            settings.setValue(kLegacyBackendKey, old);
-        }
-    }
+    auto *both = qobject_cast<SwitchingBackend *>(m_sessions);
+    return both && QSettings().value(kLegacyBackendKey).toString() == to ? both->primary() : m_sessions;
 }
 
-bool AppController::hasAnySession() const
+bool AppController::leavesSessions(const QString &to) const
 {
-    return std::any_of(m_checkouts.cbegin(), m_checkouts.cend(), [this](const Checkout &c) { return m_sessions->hasSession(c.session); });
+    const SessionBackend *left = backendLeftFor(to);
+    return std::any_of(m_checkouts.cbegin(), m_checkouts.cend(), [left](const Checkout &c) { return left->hasSession(c.session); });
+}
+
+QStringList AppController::swapBackend(const QString &from, BackendSwitch how)
+{
+    QStringList ended;
+    QSettings settings;
+    if (!leavesSessions(m_config.sessionBackend)) {
+        settings.remove(kLegacyBackendKey);
+    } else if (how == BackendSwitch::Finish) {
+        settings.setValue(kLegacyBackendKey, from);
+    } else {
+        SessionBackend *left = backendLeftFor(m_config.sessionBackend);
+        for (const Checkout &c : std::as_const(m_checkouts)) {
+            if (left->hasSession(c.session)) {
+                ended.append(c.id);
+            }
+        }
+        left->killAll();
+        settings.remove(kLegacyBackendKey);
+    }
+    SessionBackend *old = m_sessions;
+    old->disconnect(this);
+    old->deleteLater();
+    m_sessions = createBackend(m_config.sessionBackend, this);
+    m_sessions->setCopyOnSelect(m_config.copyOnSelect);
+    connect(m_sessions, &SessionBackend::foregroundProcesses, this, &AppController::onPaneCommands);
+    return ended;
 }
 
 AppController::AppController(QObject *parent)
@@ -293,10 +305,13 @@ AppController::AppController(QObject *parent)
     , m_deps(new Dependencies(this))
     , m_quick(new QuickCommands(this))
     , m_probe(new PortProbe(this))
+    , m_configFile(new ConfigWatcher(this))
     , m_checkoutModel(new VariantListModel(kCheckoutRoles, this))
     , m_serviceModel(new VariantListModel(kServiceRoles, this))
     , m_attention(new VariantListModel(kAttentionRoles, this))
 {
+    m_configFile->markSeen(ConfigWatcher::read());
+    connect(m_configFile, &ConfigWatcher::changed, this, &AppController::onConfigEdited);
     setWindowsShell(m_config.windowsShell);
     m_terminalSettings->select(m_config.terminalSettings, m_config.terminalProfile);
     m_deps->setConfig(m_config);
@@ -321,9 +336,12 @@ AppController::AppController(QObject *parent)
             Q_EMIT quickCommandsChanged();
         }
     });
-    connect(m_deps, &Dependencies::changed, this, [this] {
-        Q_EMIT dependenciesChanged();
-        Q_EMIT currentChanged();
+    connect(m_deps, &Dependencies::changed, this, &AppController::onDependencies);
+    // Another shell may set another PATH.
+    connect(m_terminalSettings, &TerminalSettings::changed, this, [this](const TerminalProfile &p) {
+        if (m_started) {
+            m_deps->probeLoginPath(p.shell);
+        }
     });
 
     // Dev servers started in a checkout (an agent's, a quick command's) get
@@ -409,7 +427,7 @@ void AppController::start()
     }
     m_docker->setSocketPath(resolveDockerEndpoint(m_config.dockerHost).socketPath);
     m_docker->start();
-    m_sessions->startPolling(3000);
+    m_sessions->startPolling(kPanePollMs);
     m_statsTimer.start();
     m_portScan.start();
     scanListeningPorts();
@@ -417,6 +435,7 @@ void AppController::start()
     publishCheckouts();
     publishServices();
     publishAttention();
+    m_configFile->start();
 }
 
 void AppController::setStatsVisible(bool visible)
@@ -491,7 +510,8 @@ QVariantMap AppController::current() const
              const Dependency *d = agentMissing(m_current);
              if (d && d->id == QLatin1String("sessiond")) {
                  return QVariantMap{{QStringLiteral("title"), QStringLiteral("The session daemon is required")},
-                                    {QStringLiteral("hint"), d->hint}};
+                                    {QStringLiteral("hint"), d->hint},
+                                    {QStringLiteral("action"), QStringLiteral("Check again")}};
              }
              return d ? QVariantMap{{QStringLiteral("title"), QStringLiteral("%1 not found").arg(d->name)},
                                     {QStringLiteral("hint"),
@@ -531,7 +551,9 @@ QVariantMap AppController::missingNotice(const QString &dependency) const
     if (!d) {
         return {};
     }
-    return {{QStringLiteral("title"), QStringLiteral("%1 not found").arg(d->name)}, {QStringLiteral("hint"), d->hint}};
+    return {{QStringLiteral("title"), QStringLiteral("%1 not found").arg(d->name)},
+            {QStringLiteral("hint"), d->hint},
+            {QStringLiteral("action"), QStringLiteral("Check again")}};
 }
 
 const Dependency *AppController::agentMissing(int index) const
@@ -1552,19 +1574,7 @@ bool AppController::ensureAgentSession(int index)
         }
     }
     const bool switched = storeProfile(index, c.cfg.agent);
-    // An agent stopped by a backend switch ("Restart agents now") continues
-    // its conversation in the new backend.
-    QSettings settings;
-    QStringList resume = settings.value(kResumeKey).toStringList();
-    const bool resuming = resume.removeAll(c.cfg.name) > 0;
-    if (resuming) {
-        if (resume.isEmpty()) {
-            settings.remove(kResumeKey);
-        } else {
-            settings.setValue(kResumeKey, resume);
-        }
-    }
-    const bool created = createAgentSession(index, resuming);
+    const bool created = createAgentSession(index, false);
     // Only now: a listener that asks for the session finds it.
     if (switched) {
         publishCheckouts();
@@ -1775,8 +1785,83 @@ AppController::ListChange AppController::applyCheckouts(const Config &prev)
     return out;
 }
 
-bool AppController::reloadConfig()
+void AppController::recheckDependencies()
 {
+    m_lastProbe.start();
+    m_deps->refresh();
+    m_deps->probeLoginPath(m_terminalSettings->current().shell);
+}
+
+void AppController::recheckMissing()
+{
+    if (!m_started || !m_deps->anyMissing()) {
+        return;
+    }
+    m_deps->refresh();
+    // The probe runs the user's shell with its rc files.
+    constexpr qint64 kProbeEveryMs = 60 * 1000;
+    if (m_deps->anyMissing() && (!m_lastProbe.isValid() || m_lastProbe.elapsed() > kProbeEveryMs)) {
+        recheckDependencies();
+    }
+}
+
+void AppController::onDependencies()
+{
+    // What gave up when its program was missing starts again.
+    const bool ghMissing = m_deps->missing(QStringLiteral("gh"));
+    if (std::exchange(m_ghMissing, ghMissing) && !ghMissing) {
+        m_prs->recheck();
+    }
+    const bool sessionsMissing = m_deps->missing(QStringLiteral("tmux")) || m_deps->missing(QStringLiteral("sessiond"));
+    if (std::exchange(m_sessionsMissing, sessionsMissing) && !sessionsMissing) {
+        for (int i = 0; i < m_checkouts.size(); ++i) {
+            ensureAgentSession(i);
+        }
+    }
+    Q_EMIT dependenciesChanged();
+    Q_EMIT currentChanged();
+}
+
+void AppController::onConfigEdited()
+{
+    if (m_confirming) {
+        return; // looked at again once the question is answered
+    }
+    const QScopedValueRollback asking(m_confirming, true);
+    for (;;) {
+        const QByteArray bytes = ConfigWatcher::read();
+        if (bytes == m_configFile->seen() && bytes.isNull() == m_configFile->seen().isNull()) {
+            return;
+        }
+        QString error; // reloadConfig() reports it
+        const std::optional<Config> next = Config::reload(&error);
+        if (ConfigWatcher::read() != bytes) {
+            continue; // just migrated, or edited again
+        }
+        const ChangeQuestion question = next ? questionFor(next->checkouts) : ChangeQuestion();
+        if (!question.needed()) {
+            reloadConfig();
+            return;
+        }
+        const bool confirmed = m_confirm && m_confirm(question);
+        if (ConfigWatcher::read() != bytes) {
+            continue; // the answer was about an older edit
+        }
+        if (confirmed) {
+            reloadConfig();
+        } else {
+            m_configFile->markSeen(bytes);
+            m_configError = QStringLiteral("The changes in %1 are not applied. Undo them there, or save Settings to apply them.")
+                                .arg(Paths::tilde(Config::configPath()));
+            Q_EMIT configChanged();
+        }
+        return;
+    }
+}
+
+bool AppController::reloadConfig(BackendSwitch how)
+{
+    m_configFile->markSeen(ConfigWatcher::read());
     QString error;
     const std::optional<Config> loaded = Config::reload(&error);
     m_configError = error;
@@ -1793,6 +1878,19 @@ bool AppController::reloadConfig()
     m_terminalSettings->select(m_config.terminalSettings, m_config.terminalProfile);
     const QString before = m_checkouts.value(m_current).id;
     const ListChange change = applyCheckouts(prev);
+    // After the sessions that end or are renamed, before any is created.
+    const bool swapped = m_config.sessionBackend != prev.sessionBackend;
+    const QStringList restarted = swapped ? swapBackend(prev.sessionBackend, how) : QStringList();
+    for (const QString &id : restarted) {
+        const int i = indexOf(id);
+        if (m_checkouts.at(i).agent.running) {
+            m_checkouts[i].agent.running = false;
+            setAgentState(i, QStringLiteral("offline"));
+            createAgentSession(i, true);
+        } else {
+            ensureAgentSession(i);
+        }
+    }
     // Before anything else hears of the new list: a listener asking for a
     // moved checkout's session would create it with the configured agent, and
     // a move keeps the picked one.
@@ -1808,6 +1906,9 @@ bool AppController::reloadConfig()
     onContainers(QList<ContainerInfo>(m_containers));
     for (const QString &id : change.fresh + change.enabled) {
         ensureAgentSession(indexOf(id));
+    }
+    if (swapped && m_started) {
+        m_sessions->startPolling(kPanePollMs);
     }
     for (const QString &id : change.disabled) {
         Q_EMIT checkoutEnabledChanged(indexOf(id), false);
@@ -1936,9 +2037,10 @@ void AppController::finishWelcome()
     }
     QString error;
     const QJsonObject root = Config::readJson(&error);
-    if (error.isEmpty() && Config::writeJson(Worktrees::withCheckouts(root, m_welcome), &error)) {
-        Q_EMIT welcomeFinished();
-    } else {
+    if (error.isEmpty() && Config::writeJson(Worktrees::withCheckouts(root, m_welcome), &error) && !reloadConfig()) {
+        error = m_configError;
+    }
+    if (!error.isEmpty()) {
         Q_EMIT welcomeFailed(error);
     }
 }
