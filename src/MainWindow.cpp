@@ -166,13 +166,12 @@ MainWindow::MainWindow(AppController *app, QWidget *parent)
     body->setSizes({250, 1000, 350});
     agentsPage->setSizes({1000, 320});
 
-    // First run: the welcome screen stands in for the layout until checkouts exist.
-    auto *frame = new QStackedWidget(this);
-    if (m_app->firstRun()) {
-        frame->addWidget(quick(QStringLiteral("Welcome.qml"), frame));
-    }
-    frame->addWidget(central);
-    setCentralWidget(frame);
+    m_frame = new QStackedWidget(this);
+    m_layout = central;
+    m_frame->addWidget(central);
+    setCentralWidget(m_frame);
+    syncWelcome();
+    connect(m_app, &AppController::firstRunChanged, this, &MainWindow::syncWelcome);
     connect(m_app, &AppController::welcomeFolderRequested, this, [this] {
         const QString dir = QFileDialog::getExistingDirectory(this, QStringLiteral("Choose a checkout"), QDir::homePath());
         m_app->setWelcomeFolder(dir);
@@ -193,12 +192,8 @@ MainWindow::MainWindow(AppController *app, QWidget *parent)
     connect(m_app, &AppController::currentChanged, this, &MainWindow::syncCurrent);
     connect(m_app, &AppController::tabChanged, this, &MainWindow::syncTab);
     connect(m_app, &AppController::agentStateChanged, this, &MainWindow::syncAccents);
-    connect(m_app, &AppController::checkoutEnabledChanged, this, [this](int checkout, bool enabled) {
-        if (!enabled) {
-            closeTerminals(checkout);
-        }
-        syncTab();
-    });
+    connect(m_app, &AppController::checkoutClosing, this, &MainWindow::closeTerminals);
+    connect(m_app, &AppController::checkoutEnabledChanged, this, &MainWindow::syncTab);
     connect(m_app, &AppController::runInTerminal, this, &MainWindow::runInTerminal);
     connect(m_app, &AppController::focusAgentTerminal, this, [this](int i) {
         if (TerminalHost *t = agentTerminal(i)) {
@@ -295,6 +290,7 @@ void MainWindow::buildShortcuts()
     applyShortcuts();
 #if defined(Q_OS_MACOS)
     buildMenuBar();
+    connect(m_app, &AppController::checkoutsChanged, this, &MainWindow::syncCheckoutMenu);
 #endif
 
     // The binding is the portal's preferred trigger the first time; after
@@ -334,22 +330,31 @@ void MainWindow::buildMenuBar()
     quit->setMenuRole(QAction::QuitRole);
     app->addAction(quit);
 
-    auto *checkouts = bar->addMenu(QStringLiteral("Checkout"));
-    for (int i = 0; i < std::min(9, m_app->checkoutCount()); ++i) {
-        QAction *select = m_shortcuts.value(QStringLiteral("select-%1").arg(i + 1));
-        select->setText(m_app->checkout(i).cfg.name);
-        checkouts->addAction(select);
-    }
-    checkouts->addSeparator();
+    m_checkoutMenu = bar->addMenu(QStringLiteral("Checkout"));
+    m_checkoutMenuEnd = m_checkoutMenu->addSeparator();
     for (const char *id : {"next-checkout", "previous-checkout", "new-shell"}) {
-        checkouts->addAction(m_shortcuts.value(QLatin1String(id)));
+        m_checkoutMenu->addAction(m_shortcuts.value(QLatin1String(id)));
     }
+    syncCheckoutMenu();
     auto *window = bar->addMenu(QStringLiteral("Window"));
     for (const char *id : {"docker-tab", "agents-tab", "toggle-rail", "next-attention", "toggle-window"}) {
         window->addAction(m_shortcuts.value(QLatin1String(id)));
     }
     for (QAction *a : {settings, quit}) {
         a->setShortcutContext(Qt::ApplicationShortcut);
+    }
+}
+
+// Lists the first nine checkouts, whose actions the number keys trigger.
+void MainWindow::syncCheckoutMenu()
+{
+    for (int i = 0; i < 9; ++i) {
+        QAction *select = m_shortcuts.value(QStringLiteral("select-%1").arg(i + 1));
+        m_checkoutMenu->removeAction(select);
+        if (i < m_app->checkoutCount()) {
+            select->setText(m_app->checkout(i).cfg.name);
+            m_checkoutMenu->insertAction(m_checkoutMenuEnd, select);
+        }
     }
 }
 #endif
@@ -484,6 +489,7 @@ void MainWindow::openSettings(const QString &page)
     };
     fillDependencies();
     connect(m_app, &AppController::dependenciesChanged, dialog, fillDependencies);
+    dialog->setConfirm([this, dialog](const QJsonObject &next) { return confirmChanges(Config::parse(next).checkouts, dialog); });
     connect(dialog, &QDialog::accepted, this, [this, dialog] { applySettings(dialog->config()); });
     connect(dialog, &SettingsDialog::aboutRequested, this, &MainWindow::openAbout);
     // The theme picker previews live; Cancel puts the saved theme back.
@@ -515,6 +521,23 @@ void MainWindow::selectTheme()
 {
     const Config &c = m_app->config();
     m_theme->select(c.theme, c.themeLight, c.themeDark);
+}
+
+bool MainWindow::confirmChanges(const QList<CheckoutConfig> &next, QWidget *parent)
+{
+    const ChangeQuestion q = m_app->questionFor(next);
+    if (!q.needed()) {
+        return true;
+    }
+    QMessageBox box(parent);
+    box.setIcon(QMessageBox::Warning);
+    box.setWindowTitle(q.title);
+    box.setText(q.text);
+    box.setInformativeText(q.details);
+    QPushButton *go = box.addButton(q.button, QMessageBox::DestructiveRole);
+    box.setDefaultButton(box.addButton(QMessageBox::Cancel));
+    box.exec();
+    return box.clickedButton() == go;
 }
 
 void MainWindow::applySettings(const QJsonObject &config)
@@ -557,26 +580,11 @@ void MainWindow::applySettings(const QJsonObject &config)
         restart();
         return;
     }
-    const bool applied = m_app->reloadConfig();
+    m_app->reloadConfig();
     selectTheme();
     applyShortcuts();
     TerminalHost::setScrollbackLines(m_app->config().terminalScrollback);
     TerminalHost::setCopyOnSelect(m_app->config().copyOnSelect);
-    if (applied) {
-        return;
-    }
-    QMessageBox box(this);
-    box.setIcon(QMessageBox::Question);
-    box.setWindowTitle(QStringLiteral("Restart X3RO Deck"));
-    box.setText(QStringLiteral("The checkout list changed. It takes effect when X3RO Deck restarts."));
-    box.setInformativeText(QStringLiteral("Agents keep running through the restart. Shell tabs close."));
-    QPushButton *now = box.addButton(QStringLiteral("Restart now"), QMessageBox::AcceptRole);
-    box.addButton(QStringLiteral("Later"), QMessageBox::RejectRole);
-    box.setDefaultButton(now);
-    box.exec();
-    if (box.clickedButton() == now) {
-        restart();
-    }
 }
 
 void MainWindow::toggleVisible(const QString &token)
@@ -667,7 +675,8 @@ void MainWindow::updateStatsVisibility()
 
 QTabWidget *MainWindow::shellTabs(int checkout)
 {
-    if (QTabWidget *t = m_shellTabs.value(checkout)) {
+    const QString id = m_app->checkout(checkout).id;
+    if (QTabWidget *t = m_shellTabs.value(id)) {
         return t;
     }
     auto *tabs = new QTabWidget(m_shellStack);
@@ -679,8 +688,8 @@ QTabWidget *MainWindow::shellTabs(int checkout)
     plus->setObjectName(QStringLiteral("newTab"));
     plus->setText(QStringLiteral("+"));
     plus->setToolTip(QStringLiteral("New shell (Ctrl+Alt+T)"));
-    connect(plus, &QToolButton::clicked, this, [this, checkout] {
-        if (TerminalHost *t = addShellTab(checkout, shellTitle())) {
+    connect(plus, &QToolButton::clicked, this, [this, id] {
+        if (TerminalHost *t = addShellTab(m_app->indexOf(id), shellTitle())) {
             t->focusTerminal();
         }
     });
@@ -691,7 +700,7 @@ QTabWidget *MainWindow::shellTabs(int checkout)
         w->deleteLater();
     });
     m_shellStack->addWidget(tabs);
-    m_shellTabs.insert(checkout, tabs);
+    m_shellTabs.insert(id, tabs);
     addShellTab(checkout, shellTitle());
     return tabs;
 }
@@ -706,7 +715,7 @@ TerminalHost *MainWindow::addShellTab(int checkout, const QString &title)
     auto *term = TerminalHost::shell(c.cfg.path, tabs);
     const int idx = tabs->addTab(term, title);
     tabs->setCurrentIndex(idx);
-    connect(term, &TerminalHost::exited, this, [this, tabs, term, checkout] {
+    connect(term, &TerminalHost::exited, this, [this, tabs, term, id = c.id] {
         if (m_quitting) {
             return;
         }
@@ -716,7 +725,7 @@ TerminalHost *MainWindow::addShellTab(int checkout, const QString &title)
         }
         term->deleteLater();
         if (tabs->count() == 0) {
-            addShellTab(checkout, shellTitle());
+            addShellTab(m_app->indexOf(id), shellTitle());
         }
     });
     return term;
@@ -749,31 +758,40 @@ void MainWindow::runInTerminal(int checkout, const QString &title, const QString
 
 TerminalHost *MainWindow::agentTerminal(int checkout)
 {
-    if (TerminalHost *t = m_agentTerms.value(checkout)) {
+    if (checkout < 0 || checkout >= m_app->checkoutCount()) {
+        return nullptr;
+    }
+    const QString id = m_app->checkout(checkout).id;
+    if (TerminalHost *t = m_agentTerms.value(id)) {
         return t;
     }
     if (!m_app->ensureAgentSession(checkout)) {
         return nullptr;
     }
-    const Checkout &c = m_app->checkout(checkout);
-    // Konsole's startProgram takes the full argv, program name included.
-    const QStringList argv = m_app->sessions()->attachCommand(c.session);
-    // The built-in terminal reads the session's stream directly when the
-    // backend has one, by the session's name at the time it (re)attaches.
-    auto direct = [this, checkout](int rows, int cols, QObject *parent) {
-        return m_app->sessions()->attachChannel(m_app->checkout(checkout).session, rows, cols, parent);
+    // Both by the session's name when the terminal (re)attaches: a renamed
+    // checkout's session has another one by then. The built-in terminal reads
+    // the session's stream directly when the backend has one. The terminal
+    // goes before its checkout does, so the checkout is always there.
+    auto session = [this, id] {
+        return m_app->checkout(m_app->indexOf(id)).session;
     };
-    auto *term = TerminalHost::program(argv.first(), argv, m_agentStack, direct);
+    auto attach = [this, session] {
+        return m_app->sessions()->attachCommand(session());
+    };
+    auto direct = [this, session](int rows, int cols, QObject *parent) {
+        return m_app->sessions()->attachChannel(session(), rows, cols, parent);
+    };
+    auto *term = TerminalHost::program(attach, m_agentStack, direct);
     m_agentStack->addWidget(term);
-    m_agentTerms.insert(checkout, term);
+    m_agentTerms.insert(id, term);
     // The attached client exits when the session is killed or detached: recreate
     // the session if needed and reattach.
-    connect(term, &TerminalHost::exited, this, [this, term, checkout] {
+    connect(term, &TerminalHost::exited, this, [this, term, id] {
         if (m_quitting) {
             return;
         }
-        QTimer::singleShot(700, term, [this, term, checkout] {
-            m_app->ensureAgentSession(checkout);
+        QTimer::singleShot(700, term, [this, term, id] {
+            m_app->ensureAgentSession(m_app->indexOf(id));
             term->respawn();
         });
     });
@@ -806,23 +824,35 @@ void MainWindow::syncTab()
     const bool agents = m_app->tab() == QLatin1String("agents");
     syncCurrent();
     if (agents) {
-        if (TerminalHost *t = m_agentTerms.value(m_app->currentIndex())) {
-            t->focusTerminal();
+        if (m_app->currentIndex() < m_app->checkoutCount()) {
+            if (TerminalHost *t = m_agentTerms.value(m_app->checkout(m_app->currentIndex()).id)) {
+                t->focusTerminal();
+            }
         }
     }
     updateStatsVisibility();
 }
 
-void MainWindow::closeTerminals(int checkout)
+void MainWindow::syncWelcome()
+{
+    const bool welcome = m_app->firstRun();
+    if (welcome && !m_welcome) {
+        m_welcome = quick(QStringLiteral("Welcome.qml"), m_frame);
+        m_frame->addWidget(m_welcome);
+    }
+    m_frame->setCurrentWidget(welcome ? static_cast<QWidget *>(m_welcome) : m_layout);
+}
+
+void MainWindow::closeTerminals(const QString &id)
 {
     // Exit handlers go first, so the agent terminal recreates nothing. Its
     // session ends with the checkout; a shell tab ends what it started.
-    if (TerminalHost *t = m_agentTerms.take(checkout)) {
+    if (TerminalHost *t = m_agentTerms.take(id)) {
         disconnect(t, nullptr, this, nullptr);
         m_agentStack->removeWidget(t);
         delete t;
     }
-    if (QTabWidget *tabs = m_shellTabs.take(checkout)) {
+    if (QTabWidget *tabs = m_shellTabs.take(id)) {
         for (int i = 0; i < tabs->count(); ++i) {
             disconnect(tabs->widget(i), nullptr, this, nullptr);
             if (auto *t = qobject_cast<TerminalHost *>(tabs->widget(i))) {
@@ -837,7 +867,8 @@ void MainWindow::closeTerminals(int checkout)
 void MainWindow::syncAccents()
 {
     for (auto it = m_agentTerms.cbegin(); it != m_agentTerms.cend(); ++it) {
-        const QString state = m_app->checkout(it.key()).agent.state;
+        const int i = m_app->indexOf(it.key());
+        const QString state = i < 0 ? QString() : m_app->checkout(i).agent.state;
         const bool attention = state == QLatin1String("permission") || state == QLatin1String("question");
         it.value()->setAccent(attention ? QStringLiteral("attention") : QString());
     }

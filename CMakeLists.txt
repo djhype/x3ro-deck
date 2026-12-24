@@ -137,6 +137,7 @@ endif()
 add_library(x3ro-deck-base STATIC
     src/Config.cpp
     src/ConfigMigrations.cpp
+    src/CheckoutChanges.cpp
     src/DockerClient.cpp
     src/DockerEndpoint.cpp
     src/AgentBus.cpp

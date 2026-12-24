@@ -7,6 +7,7 @@
 #include "AppController.h"
 #include "DockerClient.h"
 #include "DockerEndpoint.h"
+#include "FakeEngine.h"
 #include "TestEnv.h"
 
 #include <QCoreApplication>
@@ -15,8 +16,6 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QLocalServer>
-#include <QLocalSocket>
 #include <QSet>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -47,39 +46,6 @@ const QPair<QString, QString> kSystemSocket{QStringLiteral("\\\\.\\pipe\\docker_
 #else
 const QPair<QString, QString> kSystemSocket{QStringLiteral("/var/run/docker.sock"), QStringLiteral("default")};
 #endif
-
-// Answers /containers/json with `containers` and holds /events open.
-class FakeEngine : public QObject
-{
-public:
-    FakeEngine(const QString &path, const QJsonArray &containers)
-        : m_containers(containers)
-    {
-        QLocalServer::removeServer(path);
-        QVERIFY(m_server.listen(path));
-        connect(&m_server, &QLocalServer::newConnection, this, [this] {
-            while (QLocalSocket *s = m_server.nextPendingConnection()) {
-                connect(s, &QLocalSocket::readyRead, s, [this, s] {
-                    const QByteArray req = s->readAll();
-                    requests.append(QString::fromUtf8(req.left(req.indexOf('\r'))));
-                    if (req.startsWith("GET /events")) {
-                        s->write("HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n\r\n");
-                        return;
-                    }
-                    const QByteArray body
-                        = req.startsWith("GET /containers/json") ? QJsonDocument(m_containers).toJson() : QByteArray("{}");
-                    s->write("HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n\r\n" + body);
-                    s->disconnectFromServer();
-                });
-            }
-        });
-    }
-    QStringList requests;
-
-private:
-    QLocalServer m_server;
-    QJsonArray m_containers;
-};
 } // namespace
 
 class DockerEndpointTest : public QObject

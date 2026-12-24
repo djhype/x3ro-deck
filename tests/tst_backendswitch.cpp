@@ -71,6 +71,35 @@ private Q_SLOTS:
         both.killAll();
     }
 
+    // A poll that was under way when a session was renamed, or one backend's
+    // last answer, must not report the old name.
+    void renameLeavesNoOldName()
+    {
+        const QString dir = m_tmp.path();
+        const QStringList shell{QStringLiteral("/bin/sh")};
+        auto *tmux = new TmuxManager;
+        auto *daemon = new DaemonBackend;
+        QVERIFY(tmux->createSession(QStringLiteral("before"), dir, QString(), {}, shell));
+        SwitchingBackend both(daemon, tmux);
+        using Panes = QHash<QString, QStringList>;
+        QSignalSpy panes(&both, &SessionBackend::foregroundProcesses);
+        auto reported = [&panes](const QString &name) {
+            return std::any_of(panes.cbegin(), panes.cend(),
+                               [&](const QList<QVariant> &p) { return p.at(0).value<Panes>().contains(name); });
+        };
+        both.startPolling(60000); // tmux answers later, after the rename below
+        QVERIFY(both.renameSession(QStringLiteral("before"), QStringLiteral("after")));
+        QTRY_VERIFY_WITH_TIMEOUT(reported(QStringLiteral("after")), 5000);
+        QVERIFY(!reported(QStringLiteral("before")));
+
+        panes.clear();
+        QVERIFY(both.renameSession(QStringLiteral("after"), QStringLiteral("again")));
+        daemon->startPolling(60000); // merges with tmux's earlier answer
+        QVERIFY(reported(QStringLiteral("again")));
+        QVERIFY(!reported(QStringLiteral("after")));
+        both.killAll();
+    }
+
 private:
     QTemporaryDir m_tmp;
 };

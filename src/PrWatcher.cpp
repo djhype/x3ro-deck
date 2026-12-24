@@ -133,8 +133,12 @@ void PrWatcher::resolveRepo(const QString &key)
     e.resolving = true;
     const QString dir = e.dir;
     const QString branch = e.branch;
-    auto finish = [this, key, branch](bool github, const QString &defaultBranch) {
-        Entry &en = m_entries[key];
+    auto finish = [this, key, branch, serial = e.serial](bool github, const QString &defaultBranch) {
+        Entry *entry = find(key, serial);
+        if (!entry) {
+            return;
+        }
+        Entry &en = *entry;
         en.resolving = false;
         if (en.branch != branch) {
             fetch(key); // switched meanwhile; resolve again for the new branch
@@ -170,13 +174,34 @@ void PrWatcher::resolveRepo(const QString &key)
 
 void PrWatcher::watch(const QString &key, const QString &dir)
 {
+    unwatch(key);
     Entry &e = m_entries[key];
+    e.serial = ++m_serial;
     e.dir = dir;
-    if (!e.timer) {
-        e.timer = new QTimer(this);
-        e.timer->setSingleShot(true);
-        connect(e.timer, &QTimer::timeout, this, [this, key] { fetch(key); });
+    e.timer = new QTimer(this);
+    e.timer->setSingleShot(true);
+    connect(e.timer, &QTimer::timeout, this, [this, key] { fetch(key); });
+}
+
+void PrWatcher::unwatch(const QString &key)
+{
+    const auto it = m_entries.constFind(key);
+    if (it == m_entries.cend()) {
+        return;
     }
+    const Entry gone = *it;
+    m_entries.erase(it);
+    gone.timer->deleteLater(); // fetch() may be running from it
+    gone.timer->stop();
+    if (gone.proc) {
+        gone.proc->kill();
+    }
+}
+
+PrWatcher::Entry *PrWatcher::find(const QString &key, int serial)
+{
+    const auto it = m_entries.find(key);
+    return it != m_entries.end() && it->serial == serial ? &*it : nullptr;
 }
 
 void PrWatcher::setBranch(const QString &key, const QString &branch)
@@ -206,7 +231,11 @@ void PrWatcher::refresh(const QString &key, int delayMs)
 
 void PrWatcher::fetch(const QString &key)
 {
-    Entry &e = m_entries[key];
+    const auto it = m_entries.find(key);
+    if (it == m_entries.end()) {
+        return;
+    }
+    Entry &e = *it;
     if (e.proc) {
         e.again = true;
         return;
@@ -249,10 +278,15 @@ void PrWatcher::fetch(const QString &key)
     proc->setWorkingDirectory(e.dir);
     proc->setProcessEnvironment(ghEnvironment());
     const QString branch = e.branch;
-    connect(proc, &QProcess::finished, this, [this, key, proc, branch](int code, QProcess::ExitStatus status) {
-        Entry &en = m_entries[key];
-        en.proc = nullptr;
+    const int serial = e.serial;
+    connect(proc, &QProcess::finished, this, [this, key, serial, proc, branch](int code, QProcess::ExitStatus status) {
         proc->deleteLater();
+        Entry *entry = find(key, serial);
+        if (!entry) {
+            return;
+        }
+        Entry &en = *entry;
+        en.proc = nullptr;
         if (en.branch != branch) {
             refresh(key); // branch switched mid-flight; this result is stale
             return;
@@ -270,7 +304,7 @@ void PrWatcher::fetch(const QString &key)
             Q_EMIT updated(key, PrInfo{});
         } else {
             // Network or auth trouble: keep showing the last known state.
-            qWarning("x3ro-deck: gh pr view failed for %s: %s", qPrintable(key), err.trimmed().constData());
+            qWarning("x3ro-deck: gh pr view failed for %s: %s", qPrintable(en.dir), err.trimmed().constData());
             next = kPollNormal;
         }
         if (en.again) {
@@ -279,14 +313,17 @@ void PrWatcher::fetch(const QString &key)
         }
         en.timer->start(next);
     });
-    connect(proc, &QProcess::errorOccurred, this, [this, key, proc](QProcess::ProcessError error) {
+    connect(proc, &QProcess::errorOccurred, this, [this, key, serial, proc](QProcess::ProcessError error) {
         if (error != QProcess::FailedToStart) {
             return; // finished() follows for every other error
         }
-        Entry &en = m_entries[key];
-        en.proc = nullptr;
         proc->deleteLater();
         m_gh = Gh::Missing; // removed while running
+        Entry *entry = find(key, serial);
+        if (!entry) {
+            return;
+        }
+        entry->proc = nullptr;
         emitProblem(key, QStringLiteral("gh-missing"));
     });
     QTimer::singleShot(kTimeout, proc, [proc] { proc->kill(); });

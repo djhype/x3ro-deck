@@ -32,11 +32,9 @@ QuickCommands::QuickCommands(QObject *parent)
     m_debounce->setSingleShot(true);
     m_debounce->setInterval(kDebounceMs);
     auto touched = [this](const QString &path) {
-        for (int i = 0; i < m_dirs.size(); ++i) {
-            if (Paths::same(path, m_dirs.at(i)) || Paths::same(QFileInfo(path).absolutePath(), m_dirs.at(i))) {
-                if (!m_pending.contains(i)) {
-                    m_pending.append(i);
-                }
+        for (auto it = m_entries.cbegin(); it != m_entries.cend(); ++it) {
+            if (Paths::same(path, it->dir) || Paths::same(QFileInfo(path).absolutePath(), it->dir)) {
+                m_pending.insert(it.key());
             }
         }
         m_debounce->start();
@@ -44,31 +42,78 @@ QuickCommands::QuickCommands(QObject *parent)
     connect(m_watcher, &QFileSystemWatcher::fileChanged, this, touched);
     connect(m_watcher, &QFileSystemWatcher::directoryChanged, this, touched);
     connect(m_debounce, &QTimer::timeout, this, [this] {
-        const QList<int> pending = std::exchange(m_pending, {});
-        for (int i : pending) {
-            rescan(i);
+        const QSet<QString> pending = std::exchange(m_pending, {});
+        for (const QString &key : pending) {
+            rescan(key);
         }
     });
 }
 
-void QuickCommands::setCheckouts(const QStringList &names, const QStringList &dirs)
+void QuickCommands::watch(const QString &key, const QString &name, const QString &dir)
 {
-    if (const QStringList watched = m_watcher->files() + m_watcher->directories(); !watched.isEmpty()) {
-        m_watcher->removePaths(watched);
+    unwatch(key);
+    m_entries.insert(key, {name, dir, CommandDetector::detectAll(dir)});
+    watchFiles(dir);
+}
+
+void QuickCommands::unwatch(const QString &key)
+{
+    const auto it = m_entries.constFind(key);
+    if (it == m_entries.cend()) {
+        return;
     }
-    m_names = names;
-    m_dirs = dirs;
-    m_detected = QList<QList<DetectedCommand>>(dirs.size());
-    m_pending.clear();
-    for (int i = 0; i < dirs.size(); ++i) {
-        m_detected[i] = CommandDetector::detectAll(dirs.at(i));
-        watch(i);
+    const QString dir = it->dir;
+    m_entries.erase(it);
+    m_pending.remove(key);
+    if (std::any_of(m_entries.cbegin(), m_entries.cend(), [&dir](const Entry &e) { return Paths::same(e.dir, dir); })) {
+        return; // another checkout of the same folder
+    }
+    QStringList paths = m_watcher->files() + m_watcher->directories();
+    paths.removeIf([&dir](const QString &p) { return !Paths::same(p, dir) && !Paths::same(QFileInfo(p).absolutePath(), dir); });
+    // A checkout inside this one watches its own folder.
+    paths.removeIf([this](const QString &p) {
+        return std::any_of(m_entries.cbegin(), m_entries.cend(), [&p](const Entry &e) { return Paths::same(e.dir, p); });
+    });
+    if (!paths.isEmpty()) {
+        m_watcher->removePaths(paths);
     }
 }
 
-void QuickCommands::watch(int checkout)
+void QuickCommands::rename(const QHash<QString, QString> &nameByKey)
 {
-    const QString dir = m_dirs.at(checkout);
+    // Every old value is read and removed before a new one is written, since
+    // one checkout's new name may be another's old one.
+    QSettings settings;
+    QHash<QString, QVariant> moved;
+    for (auto it = nameByKey.cbegin(); it != nameByKey.cend(); ++it) {
+        const auto entry = m_entries.find(it.key());
+        if (entry == m_entries.end() || entry->name == it.value()) {
+            continue;
+        }
+        for (const QString &list : {QStringLiteral("pinned"), QStringLiteral("hidden")}) {
+            moved.insert(settingsKey(it.value(), list), settings.value(settingsKey(entry->name, list)));
+        }
+    }
+    for (auto it = nameByKey.cbegin(); it != nameByKey.cend(); ++it) {
+        const auto entry = m_entries.find(it.key());
+        if (entry == m_entries.end() || entry->name == it.value()) {
+            continue;
+        }
+        settings.remove(settingsKey(entry->name, QStringLiteral("pinned")));
+        settings.remove(settingsKey(entry->name, QStringLiteral("hidden")));
+        entry->name = it.value();
+    }
+    for (auto it = moved.cbegin(); it != moved.cend(); ++it) {
+        if (it->isValid()) {
+            settings.setValue(it.key(), *it);
+        } else {
+            settings.remove(it.key()); // left by an earlier checkout of this name
+        }
+    }
+}
+
+void QuickCommands::watchFiles(const QString &dir)
+{
     if (!QFileInfo(dir).isDir()) {
         return;
     }
@@ -88,40 +133,41 @@ void QuickCommands::watch(int checkout)
     }
 }
 
-void QuickCommands::rescan(int checkout)
+void QuickCommands::rescan(const QString &checkout)
 {
-    if (checkout < 0 || checkout >= m_dirs.size()) {
+    const auto it = m_entries.find(checkout);
+    if (it == m_entries.end()) {
         return;
     }
-    watch(checkout);
-    QList<DetectedCommand> next = CommandDetector::detectAll(m_dirs.at(checkout));
+    watchFiles(it->dir);
+    QList<DetectedCommand> next = CommandDetector::detectAll(it->dir);
     const auto same = [](const DetectedCommand &a, const DetectedCommand &b) {
         return a.label == b.label && a.command == b.command && a.group == b.group && a.source == b.source && a.description == b.description;
     };
-    if (std::equal(next.begin(), next.end(), m_detected.at(checkout).begin(), m_detected.at(checkout).end(), same)) {
+    if (std::equal(next.begin(), next.end(), it->detected.begin(), it->detected.end(), same)) {
         return;
     }
-    m_detected[checkout] = std::move(next);
+    it->detected = std::move(next);
     Q_EMIT changed(checkout);
 }
 
-const QList<DetectedCommand> &QuickCommands::detected(int checkout) const
+const QList<DetectedCommand> &QuickCommands::detected(const QString &checkout) const
 {
     static const QList<DetectedCommand> none;
-    return checkout >= 0 && checkout < m_detected.size() ? m_detected.at(checkout) : none;
+    const auto it = m_entries.constFind(checkout);
+    return it != m_entries.cend() ? it->detected : none;
 }
 
-QStringList QuickCommands::flags(int checkout, const QString &list) const
+QStringList QuickCommands::flags(const QString &checkout, const QString &list) const
 {
-    if (checkout < 0 || checkout >= m_names.size()) {
-        return {};
-    }
-    return QSettings().value(settingsKey(m_names.at(checkout), list)).toStringList();
+    const auto it = m_entries.constFind(checkout);
+    return it != m_entries.cend() ? QSettings().value(settingsKey(it->name, list)).toStringList() : QStringList();
 }
 
-void QuickCommands::setFlag(int checkout, const QString &list, const QString &key, bool on)
+void QuickCommands::setFlag(const QString &checkout, const QString &list, const QString &key, bool on)
 {
-    if (checkout < 0 || checkout >= m_names.size()) {
+    const auto it = m_entries.constFind(checkout);
+    if (it == m_entries.cend()) {
         return;
     }
     QStringList keys = flags(checkout, list);
@@ -135,24 +181,24 @@ void QuickCommands::setFlag(int checkout, const QString &list, const QString &ke
     }
     QSettings settings;
     if (keys.isEmpty()) {
-        settings.remove(settingsKey(m_names.at(checkout), list));
+        settings.remove(settingsKey(it->name, list));
     } else {
-        settings.setValue(settingsKey(m_names.at(checkout), list), keys);
+        settings.setValue(settingsKey(it->name, list), keys);
     }
     Q_EMIT changed(checkout);
 }
 
-void QuickCommands::setPinned(int checkout, const QString &key, bool on)
+void QuickCommands::setPinned(const QString &checkout, const QString &key, bool on)
 {
     setFlag(checkout, QStringLiteral("pinned"), key, on);
 }
 
-void QuickCommands::setHidden(int checkout, const QString &key, bool on)
+void QuickCommands::setHidden(const QString &checkout, const QString &key, bool on)
 {
     setFlag(checkout, QStringLiteral("hidden"), key, on);
 }
 
-QList<QuickEntry> QuickCommands::entries(int checkout, const QList<QuickCommand> &manual) const
+QList<QuickEntry> QuickCommands::entries(const QString &checkout, const QList<QuickCommand> &manual) const
 {
     const QStringList pinned = flags(checkout, QStringLiteral("pinned"));
     const QStringList hidden = flags(checkout, QStringLiteral("hidden"));

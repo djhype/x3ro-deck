@@ -10,6 +10,8 @@
 #include <QKeySequence>
 #include <QList>
 
+#include <functional>
+
 class QCheckBox;
 class QComboBox;
 class QGridLayout;
@@ -42,6 +44,9 @@ public:
     void selectCheckout(const QString &name);
     // Fills General → Dependencies. `ready` is false while the login shell's PATH is still being read.
     void setDependencies(const QList<Dependency> &list, bool ready);
+
+    // Asked with the edited config before it is saved; false keeps the dialog open.
+    void setConfirm(std::function<bool(const QJsonObject &config)> confirm) { m_confirm = std::move(confirm); }
 
     void accept() override;
 
@@ -118,11 +123,11 @@ private:
 
     bool validate();
     // Asks before saving checkouts turned off since the dialog opened.
-    bool confirmDisabling();
     bool dirty() const { return config() != m_initial; }
 
     QJsonObject m_root;
     QJsonObject m_initial;
+    std::function<bool(const QJsonObject &)> m_confirm;
     QList<QJsonObject> m_checkouts;
     QList<Agent> m_agents;
     QString m_defaultAgent;

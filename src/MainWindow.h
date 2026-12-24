@@ -12,6 +12,7 @@
 class AppController;
 class GlobalHotkey;
 class Notifier;
+class QMenu;
 class QQmlEngine;
 class QQuickWidget;
 class QSplitter;
@@ -22,6 +23,7 @@ class AboutDialog;
 class SettingsDialog;
 class TerminalHost;
 class TrayIcon;
+struct CheckoutConfig;
 
 class MainWindow : public QMainWindow
 {
@@ -58,8 +60,12 @@ private:
     TerminalHost *addShellTab(int checkout, const QString &title);
     void runInTerminal(int checkout, const QString &title, const QString &command);
     void syncCurrent();
-    // Ends a disabled checkout's terminals: its agent terminal and every shell tab.
-    void closeTerminals(int checkout);
+    // Ends a closing checkout's terminals: its agent terminal and every shell tab.
+    void closeTerminals(const QString &id);
+    // The welcome screen while there are no checkouts, else the layout.
+    void syncWelcome();
+    // Asks before `next` ends running work; true to go ahead.
+    bool confirmChanges(const QList<CheckoutConfig> &next, QWidget *parent);
     void syncTab();
     void syncAccents();
     void notify(const QVariantMap &item);
@@ -71,6 +77,9 @@ private:
     void applyShortcuts();
 #if defined(Q_OS_MACOS)
     void buildMenuBar();
+    void syncCheckoutMenu();
+    QMenu *m_checkoutMenu = nullptr;
+    QAction *m_checkoutMenuEnd = nullptr; // the separator below the checkouts
 #endif
     QHash<QString, QAction *> m_shortcuts;
     QString m_trayMessageItem; // the attention item the last tray message shows
@@ -81,13 +90,17 @@ private:
     AppController *m_app;
     QQmlEngine *m_engine;
     AppTheme *m_theme = nullptr;
+    QStackedWidget *m_frame; // the welcome screen or the layout
+    QWidget *m_layout;
+    QQuickWidget *m_welcome = nullptr;
     QStackedWidget *m_pages;
     QStackedWidget *m_shellStack;
     QStackedWidget *m_agentStack;
     QQuickWidget *m_rail;
     QList<QSplitter *> m_splitters;
-    QHash<int, QTabWidget *> m_shellTabs;
-    QHash<int, TerminalHost *> m_agentTerms;
+    // By Checkout::id, which survives renames and reordering.
+    QHash<QString, QTabWidget *> m_shellTabs;
+    QHash<QString, TerminalHost *> m_agentTerms;
     TrayIcon *m_tray = nullptr;
     Notifier *m_notifier = nullptr;
     GlobalHotkey *m_hotkeys = nullptr;

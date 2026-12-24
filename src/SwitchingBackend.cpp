@@ -76,12 +76,25 @@ QStringList SwitchingBackend::sessionsIn(const QString &dir) const
 
 bool SwitchingBackend::renameSession(const QString &from, const QString &to)
 {
-    return owner(from)->renameSession(from, to);
+    if (!owner(from)->renameSession(from, to)) {
+        return false;
+    }
+    // The next merge may come before the owner's next poll.
+    for (auto *panes : {&m_primaryPanes, &m_legacyPanes}) {
+        if (const auto it = panes->constFind(from); it != panes->cend()) {
+            const QStringList names = *it;
+            panes->erase(it);
+            panes->insert(to, names);
+        }
+    }
+    return true;
 }
 
 void SwitchingBackend::killSession(const QString &name)
 {
     owner(name)->killSession(name);
+    m_primaryPanes.remove(name);
+    m_legacyPanes.remove(name);
 }
 
 void SwitchingBackend::killAll()

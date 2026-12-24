@@ -3,11 +3,13 @@
 
 #include "PrWatcher.h"
 
+#include <QDeadlineTimer>
 #include <QDir>
 #include <QFile>
 #include <QProcess>
 #include <QSignalSpy>
 #include <QTemporaryDir>
+#include <QThread>
 #include <QtTest>
 
 // PrWatcher against real repositories and a fake gh that logs its calls.
@@ -175,6 +177,41 @@ private Q_SLOTS:
         w.setBranch(QStringLiteral("a"), QStringLiteral("feature"));
         QCOMPARE(settle(spy).problem, QStringLiteral("no-github-remote"));
         QCOMPARE(calls(), QStringList{QStringLiteral("auth status")});
+    }
+
+    // An unwatched checkout makes no more calls, and a reply still on its way
+    // neither reports nor brings it back.
+    void unwatchedStaysGone()
+    {
+        const QString dir = repo(QStringLiteral("gone"), QStringLiteral("https://github.com/o/r.git"), QStringLiteral("main"));
+        QVERIFY(!dir.isEmpty());
+        qputenv("PATH", m_bin.toLocal8Bit() + QDir::listSeparator().toLatin1() + m_path);
+        PrWatcher prs;
+        QSignalSpy spy(&prs, &PrWatcher::updated);
+        prs.watch(QStringLiteral("k"), dir);
+        prs.setBranch(QStringLiteral("k"), QStringLiteral("topic"));
+        // gh has answered, and the answer waits for the event loop.
+        const auto asked = [this] {
+            return calls().filter(QStringLiteral("pr view")).size();
+        };
+        const qsizetype earlier = asked();
+        QDeadlineTimer deadline(10000);
+        while (asked() == earlier && !deadline.hasExpired()) {
+            QCoreApplication::processEvents();
+            QThread::msleep(30);
+        }
+        QVERIFY(asked() > earlier);
+        prs.unwatch(QStringLiteral("k"));
+        spy.clear();
+        QTest::qWait(1500);
+        QCOMPARE(spy.size(), 0);
+        const qsizetype before = calls().size();
+        prs.refresh(QStringLiteral("k"));
+        prs.recheck();
+        QTest::qWait(500);
+        QCOMPARE(spy.size(), 0);
+        QCOMPARE(calls().size(), before);
+        qputenv("PATH", m_path);
     }
 };
 

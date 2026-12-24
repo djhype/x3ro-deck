@@ -1848,43 +1848,9 @@ void SettingsDialog::selectCheckout(const QString &name)
     }
 }
 
-bool SettingsDialog::confirmDisabling()
-{
-    QSet<QString> wasEnabled;
-    for (const QJsonValue &v : m_initial.value(QStringLiteral("checkouts")).toArray()) {
-        if (v.toObject().value(QStringLiteral("enabled")).toBool(true)) {
-            wasEnabled.insert(v.toObject().value(QStringLiteral("name")).toString());
-        }
-    }
-    QStringList turnedOff;
-    for (const QJsonObject &c : std::as_const(m_checkouts)) {
-        const QString name = c.value(QStringLiteral("name")).toString();
-        if (!c.value(QStringLiteral("enabled")).toBool(true) && wasEnabled.contains(name)) {
-            turnedOff.append(name);
-        }
-    }
-    if (turnedOff.isEmpty()) {
-        return true;
-    }
-    QMessageBox box(this);
-    box.setIcon(QMessageBox::Warning);
-    box.setWindowTitle(QStringLiteral("Disable checkout"));
-    box.setText(turnedOff.size() == 1 ? QStringLiteral("Disable %1?").arg(turnedOff.first())
-                                      : QStringLiteral("Disable %1 checkouts?").arg(turnedOff.size()));
-    box.setInformativeText((turnedOff.size() == 1 ? QString() : turnedOff.join(QLatin1Char('\n')) + QStringLiteral("\n\n"))
-                           + QStringLiteral("All active terminals and agent sessions for %1 will be terminated, along with "
-                                            "whatever runs in them, and %2 running containers will be stopped.")
-                                 .arg(turnedOff.size() == 1 ? QStringLiteral("this checkout") : QStringLiteral("these checkouts"),
-                                      turnedOff.size() == 1 ? QStringLiteral("its") : QStringLiteral("their")));
-    QPushButton *disable = box.addButton(QStringLiteral("Disable"), QMessageBox::DestructiveRole);
-    box.setDefaultButton(box.addButton(QMessageBox::Cancel));
-    box.exec();
-    return box.clickedButton() == disable;
-}
-
 void SettingsDialog::accept()
 {
-    if (validate() && confirmDisabling()) {
+    if (validate() && (!m_confirm || m_confirm(config()))) {
         QDialog::accept();
     }
 }

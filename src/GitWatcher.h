@@ -21,7 +21,9 @@ class GitWatcher : public QObject
     Q_OBJECT
 public:
     explicit GitWatcher(QObject *parent = nullptr);
+    // Watching a key again moves it to the new folder.
     void watch(const QString &key, const QString &dir);
+    void unwatch(const QString &key);
 
 Q_SIGNALS:
     void updated(const QString &key, const GitInfo &info);

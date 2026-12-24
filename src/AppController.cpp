@@ -23,6 +23,7 @@
 #include <QRegularExpression>
 #include <QSettings>
 #include <QUrl>
+#include <QUuid>
 
 #include <algorithm>
 #include <utility>
@@ -299,18 +300,8 @@ AppController::AppController(QObject *parent)
     setWindowsShell(m_config.windowsShell);
     m_terminalSettings->select(m_config.terminalSettings, m_config.terminalProfile);
     m_deps->setConfig(m_config);
-    m_firstRun = m_config.checkouts.isEmpty();
-
-    // A session that survived a restart runs the profile last picked for it;
-    // ensureAgentSession() switches a fresh one to the configured agent.
-    QSettings settings;
     for (const CheckoutConfig &cc : std::as_const(m_config.checkouts)) {
-        Checkout c;
-        c.cfg = cc;
-        c.session = sessionName(cc.name);
-        c.project = cc.composeProject.isEmpty() ? cc.name : cc.composeProject;
-        c.agent.profile = m_config.agent(settings.value(QStringLiteral("agents/") + cc.name, cc.agent).toString()).id;
-        m_checkouts.append(c);
+        m_checkouts.append(makeCheckout(cc));
     }
 
     connect(m_docker, &DockerClient::containersUpdated, this, &AppController::onContainers);
@@ -325,8 +316,8 @@ AppController::AppController(QObject *parent)
     connect(m_probe, &PortProbe::changed, this, &AppController::currentChanged);
     connect(this, &AppController::configChanged, this, &AppController::quickCommandsChanged);
     connect(this, &AppController::currentChanged, this, &AppController::quickCommandsChanged);
-    connect(m_quick, &QuickCommands::changed, this, [this](int checkout) {
-        if (checkout == m_current) {
+    connect(m_quick, &QuickCommands::changed, this, [this](const QString &checkout) {
+        if (m_current == indexOf(checkout)) {
             Q_EMIT quickCommandsChanged();
         }
     });
@@ -341,6 +332,45 @@ AppController::AppController(QObject *parent)
     connect(&m_portScan, &QTimer::timeout, this, &AppController::scanListeningPorts);
     m_statsTimer.setInterval(5000);
     connect(&m_statsTimer, &QTimer::timeout, this, &AppController::sampleStats);
+}
+
+Checkout AppController::makeCheckout(const CheckoutConfig &cfg) const
+{
+    Checkout c;
+    c.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    c.cfg = cfg;
+    c.session = sessionName(cfg.name);
+    c.project = cfg.composeProject.isEmpty() ? cfg.name : cfg.composeProject;
+    // A session that survived a restart runs the profile last picked for it;
+    // ensureAgentSession() switches a fresh one to the configured agent.
+    c.agent.profile = m_config.agent(QSettings().value(QStringLiteral("agents/") + cfg.name, cfg.agent).toString()).id;
+    return c;
+}
+
+int AppController::indexOf(const QString &id) const
+{
+    for (int i = 0; i < m_checkouts.size(); ++i) {
+        if (m_checkouts.at(i).id == id) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+ChangeQuestion AppController::questionFor(const QList<CheckoutConfig> &next) const
+{
+    QList<CheckoutConfig> running;
+    for (const Checkout &c : m_checkouts) {
+        running.append(c.cfg);
+    }
+    return ChangeQuestion::about(running, next);
+}
+
+void AppController::watchCheckout(const Checkout &c)
+{
+    m_prs->watch(c.id, c.cfg.path);
+    m_git->watch(c.id, c.cfg.path);
+    m_quick->watch(c.id, c.cfg.name, c.cfg.path);
 }
 
 void AppController::sampleStats()
@@ -367,15 +397,10 @@ void AppController::start()
     if (!m_bus->listen(&err)) {
         qWarning("x3ro-deck: cannot listen on %s: %s", qPrintable(AgentBus::socketPath()), qPrintable(err));
     }
-    QStringList names;
-    QStringList dirs;
-    for (int i = 0; i < m_checkouts.size(); ++i) {
-        m_prs->watch(m_checkouts[i].cfg.name, m_checkouts[i].cfg.path);
-        m_git->watch(m_checkouts[i].cfg.name, m_checkouts[i].cfg.path);
-        names.append(m_checkouts[i].cfg.name);
-        dirs.append(m_checkouts[i].cfg.path);
+    m_started = true;
+    for (const Checkout &c : std::as_const(m_checkouts)) {
+        watchCheckout(c);
     }
-    m_quick->setCheckouts(names, dirs);
     // A checkout disabled while the app was closed may still have its session.
     for (int i = 0; i < m_checkouts.size(); ++i) {
         if (!m_checkouts[i].cfg.enabled && m_sessions->hasSession(m_checkouts[i].session)) {
@@ -550,7 +575,7 @@ QList<QuickCommand> AppController::manualQuickCommands() const
 QVariantList AppController::quickCommands() const
 {
     QVariantList out;
-    for (const QuickEntry &e : m_quick->entries(m_current, manualQuickCommands())) {
+    for (const QuickEntry &e : m_quick->entries(m_checkouts.value(m_current).id, manualQuickCommands())) {
         out.append(QVariantMap{{QStringLiteral("key"), e.key},
                                {QStringLiteral("label"), e.label},
                                {QStringLiteral("command"), e.command},
@@ -660,7 +685,7 @@ void AppController::seedDemo()
                                               {"chore/state-bucket", "0c7e5aa Add the state bucket module"},
                                               {"fix/dynamic-type", "e93b210 Respect the system font size"}};
     for (int i = 0; i < m_checkouts.size() && i < 4; ++i) {
-        onGit(m_checkouts[i].cfg.name, GitInfo{QLatin1String(branches[i][0]), QLatin1String(branches[i][1])});
+        onGit(m_checkouts[i].id, GitInfo{QLatin1String(branches[i][0]), QLatin1String(branches[i][1])});
     }
     PrInfo pr;
     pr.number = 482;
@@ -675,7 +700,7 @@ void AppController::seedDemo()
     pr.deletions = 18;
     pr.checksPassed = 7;
     pr.checksPending = 1;
-    onPr(m_checkouts.value(0).cfg.name, pr);
+    onPr(m_checkouts.value(0).id, pr);
 
     auto container = [](const QString &dir, const char *service, const char *health, int privatePort, int publicPort) {
         ContainerInfo c;
@@ -933,7 +958,9 @@ void AppController::onStats(const QHash<QString, ContainerStats> &stats)
     for (auto it = stats.cbegin(); it != stats.cend(); ++it) {
         m_stats.insert(it.key(), it.value());
     }
-    rebuildServices(m_current);
+    if (m_current < m_checkouts.size()) {
+        rebuildServices(m_current);
+    }
     publishServices();
 }
 
@@ -980,7 +1007,7 @@ void AppController::onGit(const QString &key, const GitInfo &info)
 {
     for (int i = 0; i < m_checkouts.size(); ++i) {
         Checkout &c = m_checkouts[i];
-        if (c.cfg.name != key) {
+        if (c.id != key) {
             continue;
         }
         c.git = info;
@@ -1115,7 +1142,7 @@ void AppController::onHookEvent(const QJsonObject &p)
             }
         }
         if (tool == QLatin1String("Bash") && touchesPr(commandText(input.value(QStringLiteral("command"))))) {
-            m_prs->refresh(c.cfg.name, 2000);
+            m_prs->refresh(c.id, 2000);
         }
         setAgentState(idx, QStringLiteral("working"));
     } else if (ev == QLatin1String("Notification")) {
@@ -1141,7 +1168,7 @@ void AppController::onHookEvent(const QJsonObject &p)
     } else if (ev == QLatin1String("Stop")) {
         a.lastMessage = p.value(QStringLiteral("last_assistant_message")).toString();
         setAgentState(idx, QStringLiteral("done"));
-        m_prs->refresh(c.cfg.name, 1000);
+        m_prs->refresh(c.id, 1000);
     } else if (ev == QLatin1String("Interrupt") || ev == QLatin1String("SessionEnd")) {
         setAgentState(idx, QStringLiteral("ready"));
     }
@@ -1175,32 +1202,23 @@ void AppController::setAgentState(int index, const QString &state)
     Q_EMIT agentStateChanged(index);
 }
 
-void AppController::shutDownCheckout(int index)
-{
-    Checkout &c = m_checkouts[index];
-    if (m_sessions->hasSession(c.session)) {
-        m_sessions->killSession(c.session);
-    }
-    for (const ContainerInfo &ci : std::as_const(c.containers)) {
-        if (ci.state == QLatin1String("running") || ci.state == QLatin1String("restarting")) {
-            m_docker->stopContainer(ci.id);
-        }
-    }
-    // The pane poll would notice the agent is gone; say so now.
-    c.agent.running = false;
-    c.agent.runningSince = {};
-    setAgentState(index, QStringLiteral("offline"));
-}
-
-void AppController::useProfile(int index, const QString &id)
+bool AppController::storeProfile(int index, const QString &id)
 {
     AgentInfo &a = m_checkouts[index].agent;
     const QString resolved = m_config.agent(id).id;
     if (a.profile == resolved) {
-        return;
+        return false;
     }
     a.profile = resolved;
     QSettings().setValue(QStringLiteral("agents/") + m_checkouts.at(index).cfg.name, resolved);
+    return true;
+}
+
+void AppController::useProfile(int index, const QString &id)
+{
+    if (!storeProfile(index, id)) {
+        return;
+    }
     publishCheckouts();
     publishAttention();
     if (index == m_current) {
@@ -1211,7 +1229,7 @@ void AppController::useProfile(int index, const QString &id)
 void AppController::onPr(const QString &key, const PrInfo &info)
 {
     for (int i = 0; i < m_checkouts.size(); ++i) {
-        if (m_checkouts[i].cfg.name != key) {
+        if (m_checkouts[i].id != key) {
             continue;
         }
         m_checkouts[i].pr = info;
@@ -1238,7 +1256,7 @@ void AppController::publishCheckouts()
             worst = std::max(worst, healthRank(ci.health));
         }
         rows.append({
-            {QStringLiteral("id"), c.cfg.name},
+            {QStringLiteral("id"), c.id},
             {QStringLiteral("name"), c.cfg.name},
             {QStringLiteral("ticket"), c.ticket.isEmpty() ? c.git.branch : c.ticket},
             {QStringLiteral("branch"), c.git.branch},
@@ -1311,7 +1329,7 @@ void AppController::publishAttention()
                                {QStringLiteral("prPrompt"), agent.prPrompt},
                                {QStringLiteral("agentLabel"), agent.label}};
         };
-        const QString agentId = QStringLiteral("agent:") + c.cfg.name;
+        const QString agentId = QStringLiteral("agent:") + c.id;
         if (a.state == QLatin1String("permission")) {
             items.append({0,
                           make(agentId, QStringLiteral("permission"), permissionTitle(a.permTool),
@@ -1398,7 +1416,7 @@ void AppController::runQuick(const QString &key)
     if (!isEnabled(m_current)) {
         return;
     }
-    for (const QuickEntry &e : m_quick->entries(m_current, manualQuickCommands())) {
+    for (const QuickEntry &e : m_quick->entries(m_checkouts.value(m_current).id, manualQuickCommands())) {
         if (e.key == key) {
             Q_EMIT runInTerminal(m_current, e.label, expand(m_current, e.command));
             return;
@@ -1408,12 +1426,12 @@ void AppController::runQuick(const QString &key)
 
 void AppController::pinQuick(const QString &key, bool on)
 {
-    m_quick->setPinned(m_current, key, on);
+    m_quick->setPinned(m_checkouts.value(m_current).id, key, on);
 }
 
 void AppController::hideQuick(const QString &key, bool on)
 {
-    m_quick->setHidden(m_current, key, on);
+    m_quick->setHidden(m_checkouts.value(m_current).id, key, on);
 }
 
 void AppController::runCompose(const QString &which)
@@ -1533,8 +1551,7 @@ bool AppController::ensureAgentSession(int index)
             return true;
         }
     }
-    useProfile(index, c.cfg.agent);
-    const AgentProfile &p = profile(index);
+    const bool switched = storeProfile(index, c.cfg.agent);
     // An agent stopped by a backend switch ("Restart agents now") continues
     // its conversation in the new backend.
     QSettings settings;
@@ -1547,8 +1564,24 @@ bool AppController::ensureAgentSession(int index)
             settings.setValue(kResumeKey, resume);
         }
     }
+    const bool created = createAgentSession(index, resuming);
+    // Only now: a listener that asks for the session finds it.
+    if (switched) {
+        publishCheckouts();
+        publishAttention();
+        if (index == m_current) {
+            Q_EMIT currentChanged();
+        }
+    }
+    return created;
+}
+
+bool AppController::createAgentSession(int index, bool resume)
+{
+    const Checkout &c = m_checkouts.at(index);
+    const AgentProfile &p = profile(index);
     QString start;
-    if (resuming) {
+    if (resume) {
         start = p.launchLine(!p.continueArgs.isEmpty(), c.cfg.args);
     } else if (m_config.autostartAgents) {
         start = p.launchLine(false, c.cfg.args);
@@ -1556,62 +1589,249 @@ bool AppController::ensureAgentSession(int index)
     return m_sessions->createSession(c.session, c.cfg.path, start, p.sessionEnv(), m_terminalSettings->current().shell);
 }
 
+struct AppController::ListChange
+{
+    bool changed = false; // the list itself: which checkouts, their names, folders or order
+    // Ids, since later steps may be interleaved with signals.
+    QStringList moved;
+    QStringList fresh; // added
+    QStringList enabled;
+    QStringList disabled;
+};
+
+void AppController::renameSessions(QList<Checkout> &checkouts)
+{
+    QList<Checkout *> renamed;
+    QSet<QString> sources;
+    for (Checkout &c : checkouts) {
+        if (c.session == sessionName(c.cfg.name)) {
+            continue;
+        }
+        if (m_sessions->hasSession(c.session)) {
+            renamed.append(&c);
+            sources.insert(c.session);
+        } else {
+            c.session = sessionName(c.cfg.name);
+        }
+    }
+    // A name another renamed checkout still holds (a swap) needs a step aside first.
+    const bool overlaps = std::any_of(renamed.cbegin(), renamed.cend(),
+                                      [&sources](const Checkout *c) { return sources.contains(sessionName(c->cfg.name)); });
+    if (overlaps) {
+        for (Checkout *c : std::as_const(renamed)) {
+            const QString aside = QStringLiteral("renaming-") + c->id;
+            if (m_sessions->renameSession(c->session, aside)) {
+                c->session = aside;
+            }
+        }
+    }
+    for (Checkout *c : std::as_const(renamed)) {
+        const QString to = sessionName(c->cfg.name);
+        // Refused when a session of that name is left from an earlier
+        // checkout: keep both, and this one under the name it has.
+        if (m_sessions->renameSession(c->session, to)) {
+            c->session = to;
+        } else {
+            qWarning("x3ro-deck: cannot rename session %s to %s", qPrintable(c->session), qPrintable(to));
+        }
+    }
+}
+
+AppController::ListChange AppController::applyCheckouts(const Config &prev)
+{
+    ListChange out;
+    QList<CheckoutConfig> running;
+    for (const Checkout &c : std::as_const(m_checkouts)) {
+        running.append(c.cfg);
+    }
+    const CheckoutChanges changes = CheckoutChanges::between(running, m_config.checkouts);
+
+    // What ends goes first, so its names are free for the others. Nothing
+    // below emits until the new list stands: a listener would find half of it.
+    const QString currentId = m_checkouts.value(m_current).id;
+    QList<ContainerInfo> orphans;
+    for (const QList<int> &ending : {changes.removed, changes.moved, changes.disabled}) {
+        for (int r : ending) {
+            Q_EMIT checkoutClosing(m_checkouts.at(r).id);
+        }
+    }
+    for (const QList<int> &ending : {changes.removed, changes.moved, changes.disabled}) {
+        for (int r : ending) {
+            Checkout &c = m_checkouts[r];
+            if (m_sessions->hasSession(c.session)) {
+                m_sessions->killSession(c.session);
+            }
+            // The pane poll would notice the agent is gone; say so now.
+            const QString profile = c.agent.profile;
+            c.agent = AgentInfo{};
+            c.agent.profile = profile;
+            // A move leaves the old folder's containers to the user, unless
+            // the checkout is turned off as well.
+            const qsizetype n = changes.from.indexOf(r);
+            if (n < 0 || !m_config.checkouts.at(n).enabled) {
+                orphans += c.containers;
+            }
+        }
+    }
+    for (int r : changes.removed) {
+        const QString &id = m_checkouts.at(r).id;
+        m_prs->unwatch(id);
+        m_git->unwatch(id);
+        m_quick->unwatch(id);
+    }
+
+    // The selection stays on its checkout. When that one goes, the next one
+    // down takes over, else the last one left.
+    QString nextCurrent = currentId;
+    if (changes.removed.contains(m_current)) {
+        nextCurrent.clear();
+        for (int r = m_current + 1; nextCurrent.isEmpty() && r < m_checkouts.size(); ++r) {
+            nextCurrent = changes.removed.contains(r) ? QString() : m_checkouts.at(r).id;
+        }
+        for (int r = m_current - 1; nextCurrent.isEmpty() && r >= 0; --r) {
+            nextCurrent = changes.removed.contains(r) ? QString() : m_checkouts.at(r).id;
+        }
+    }
+
+    QSettings settings;
+    QHash<QString, QVariant> picks; // new name → the agent picked under the old one
+    QStringList oldNames;
+    QHash<QString, QString> names;
+    QList<Checkout> next;
+    out.changed = !changes.removed.isEmpty();
+    for (int n = 0; n < m_config.checkouts.size(); ++n) {
+        const CheckoutConfig &cfg = m_config.checkouts.at(n);
+        const int r = changes.from.at(n);
+        out.changed = out.changed || r != n;
+        if (r < 0) {
+            next.append(makeCheckout(cfg));
+            out.fresh.append(next.last().id);
+            continue;
+        }
+        Checkout c = m_checkouts.at(r);
+        const CheckoutConfig before = std::exchange(c.cfg, cfg);
+        if (before.name != cfg.name) {
+            out.changed = true;
+            picks.insert(cfg.name, settings.value(QStringLiteral("agents/") + before.name));
+            oldNames.append(before.name);
+            names.insert(c.id, cfg.name);
+        }
+        if (changes.moved.contains(r)) {
+            out.changed = true;
+            out.moved.append(c.id);
+            c.git = {};
+            c.pr = {};
+            c.ticket.clear();
+            c.title.clear();
+            c.listening.clear();
+        }
+        if (!cfg.composeProject.isEmpty()) {
+            c.project = cfg.composeProject;
+        } else if (changes.moved.contains(r) || c.project == before.name) {
+            c.project = cfg.name;
+        }
+        if (before.enabled != cfg.enabled) {
+            (cfg.enabled ? out.enabled : out.disabled).append(c.id);
+        }
+        // A changed agent applies now unless one is running. Re-resolving the
+        // current pick also covers a profile that was removed.
+        const QString configured = m_config.agent(cfg.agent).id;
+        if (!c.agent.running && configured != prev.agent(before.agent).id) {
+            c.agent.profile = configured;
+            picks.insert(cfg.name, configured);
+        } else if (const QString kept = m_config.agent(c.agent.profile).id; kept != c.agent.profile) {
+            c.agent.profile = kept;
+            picks.insert(cfg.name, kept);
+        }
+        next.append(c);
+    }
+    for (const QString &name : std::as_const(oldNames)) {
+        settings.remove(QStringLiteral("agents/") + name);
+    }
+    for (auto it = picks.cbegin(); it != picks.cend(); ++it) {
+        if (it->isValid()) {
+            settings.setValue(QStringLiteral("agents/") + it.key(), *it);
+        } else {
+            settings.remove(QStringLiteral("agents/") + it.key()); // left by an earlier checkout of this name
+        }
+    }
+    m_quick->rename(names);
+    renameSessions(next);
+    m_checkouts = next;
+    m_current = std::max(0, indexOf(nextCurrent));
+
+    // Unless another checkout of the new list owns them.
+    for (const ContainerInfo &ci : std::as_const(orphans)) {
+        const int owner = checkoutForContainer(ci);
+        if ((owner < 0 || !isEnabled(owner)) && (ci.state == QLatin1String("running") || ci.state == QLatin1String("restarting"))) {
+            m_docker->stopContainer(ci.id);
+        }
+    }
+    if (m_started) {
+        for (const QString &id : out.fresh + out.moved) {
+            watchCheckout(m_checkouts.at(indexOf(id)));
+        }
+    }
+    return out;
+}
+
 bool AppController::reloadConfig()
 {
     QString error;
-    Config next = Config::load(&error);
+    const std::optional<Config> loaded = Config::reload(&error);
     m_configError = error;
-    // Agents run in the backend picked at startup, and their terminals live as
-    // long as the app, so switching either takes a restart.
-    bool sameCheckouts = next.checkouts.size() == m_checkouts.size() && next.sessionBackend == m_config.sessionBackend;
-    for (int i = 0; sameCheckouts && i < m_checkouts.size(); ++i) {
-        sameCheckouts = next.checkouts.at(i).name == m_checkouts.at(i).cfg.name && next.checkouts.at(i).path == m_checkouts.at(i).cfg.path;
+    if (!loaded) {
+        Q_EMIT configChanged();
+        return false;
     }
-    const Config prev = std::exchange(m_config, next);
+    const bool wasFirstRun = firstRun();
+    const Config prev = std::exchange(m_config, *loaded);
     setWindowsShell(m_config.windowsShell);
     if (m_config.copyOnSelect != prev.copyOnSelect) {
         m_sessions->setCopyOnSelect(m_config.copyOnSelect);
     }
     m_terminalSettings->select(m_config.terminalSettings, m_config.terminalProfile);
+    const QString before = m_checkouts.value(m_current).id;
+    const ListChange change = applyCheckouts(prev);
+    // Before anything else hears of the new list: a listener asking for a
+    // moved checkout's session would create it with the configured agent, and
+    // a move keeps the picked one.
+    for (const QString &id : change.moved) {
+        if (const int i = indexOf(id); isEnabled(i)) {
+            createAgentSession(i, false);
+        }
+    }
     m_deps->setConfig(m_config);
     m_docker->setSocketPath(resolveDockerEndpoint(m_config.dockerHost).socketPath);
-    QList<int> disabled;
-    QList<int> enabled;
-    for (int i = 0; i < m_checkouts.size(); ++i) {
-        Checkout &c = m_checkouts[i];
-        const QString configuredBefore = prev.agent(c.cfg.agent).id;
-        const bool wasEnabled = c.cfg.enabled;
-        for (const CheckoutConfig &cc : std::as_const(m_config.checkouts)) {
-            if (cc.name == c.cfg.name && cc.path == c.cfg.path) {
-                c.cfg = cc;
-                if (!cc.composeProject.isEmpty()) {
-                    c.project = cc.composeProject;
-                }
-            }
-        }
-        // A changed agent applies now unless one is running. Re-resolving the
-        // current pick also covers a profile that was removed.
-        const QString configured = m_config.agent(c.cfg.agent).id;
-        useProfile(i, !c.agent.running && configured != configuredBefore ? configured : QString(c.agent.profile));
-        if (wasEnabled != c.cfg.enabled) {
-            (c.cfg.enabled ? enabled : disabled).append(i);
-        }
-    }
-    for (int i : std::as_const(disabled)) {
-        Q_EMIT checkoutEnabledChanged(i, false);
-        shutDownCheckout(i);
-    }
-    for (int i : std::as_const(enabled)) {
-        Q_EMIT checkoutEnabledChanged(i, true);
-        ensureAgentSession(i);
-    }
-    // A changed compose project name changes which containers are whose.
+    // Before the sessions of new checkouts, so a new checkout's row is there
+    // however long they take. Also re-assigns the containers.
     onContainers(QList<ContainerInfo>(m_containers));
-    publishCheckouts();
-    publishAttention();
+    for (const QString &id : change.fresh + change.enabled) {
+        ensureAgentSession(indexOf(id));
+    }
+    for (const QString &id : change.disabled) {
+        Q_EMIT checkoutEnabledChanged(indexOf(id), false);
+    }
+    for (const QString &id : change.enabled) {
+        Q_EMIT checkoutEnabledChanged(indexOf(id), true);
+    }
+    if (wasFirstRun != firstRun()) {
+        m_welcome.clear();
+        Q_EMIT welcomeChanged();
+        Q_EMIT firstRunChanged();
+    }
+    if (change.changed) {
+        if (m_started) {
+            scanListeningPorts();
+        }
+        Q_EMIT checkoutsChanged();
+    }
     Q_EMIT configChanged();
     Q_EMIT currentChanged();
-    return sameCheckouts;
+    if (m_checkouts.value(m_current).id != before) {
+        sampleStats();
+    }
+    return true;
 }
 
 void AppController::sendToAgent(const QString &text)
@@ -1739,6 +1959,6 @@ void AppController::refreshPr()
 {
     m_prs->recheck();
     if (m_current < m_checkouts.size()) {
-        m_prs->refresh(m_checkouts[m_current].cfg.name);
+        m_prs->refresh(m_checkouts[m_current].id);
     }
 }

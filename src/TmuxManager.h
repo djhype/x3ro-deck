@@ -45,5 +45,8 @@ private:
     QString m_configPath;
     QTimer m_poll;
     bool m_pollInFlight = false;
+    // A session was renamed or ended since the poll in flight started, so its
+    // answer is about names that no longer hold.
+    bool m_pollStale = false;
     bool m_copyOnSelect = true;
 };

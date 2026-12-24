@@ -12,6 +12,8 @@
 #include <QStringList>
 #include <QVariantMap>
 
+#include <optional>
+
 struct QuickCommand
 {
     QString label;
@@ -123,6 +125,12 @@ struct Config
     static QString configPath();
     // Loads ~/.config/x3ro-deck/config.json, writing the defaults first if it is missing.
     static Config load(QString *error = nullptr);
+    // The file again, for a running app: nothing when it is missing or
+    // anything is wrong with it, so the caller keeps the config it has.
+    static std::optional<Config> reload(QString *error);
+    static Config parse(const QJsonObject &root);
+    // What is wrong with the checkouts in `root`, or empty.
+    static QString checkoutProblem(const QJsonObject &root);
     // The same file as JSON, with defaults for missing top-level keys. On a
     // parse error it returns the defaults and sets `error`.
     static QJsonObject readJson(QString *error = nullptr);
