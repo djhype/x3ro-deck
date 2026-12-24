@@ -35,7 +35,7 @@ public:
     void setForwardTimeout(int ms) { m_forwardTimeoutMs = ms; }
 
     Result claim(const QStringList &args, const QString &activationToken, QString *error = nullptr);
-    // Gives up the lock and the socket, so a relaunch becomes the primary.
+    // Gives up the lock and the socket, so a later launch becomes the primary.
     void release();
     QString socketPath() const { return m_path; }
 

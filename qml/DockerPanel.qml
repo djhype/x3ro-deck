@@ -211,6 +211,7 @@ Rectangle {
             Notice {
                 width: parent.width
                 notice: app.composeMissing
+                onActivated: app.recheckDependencies()
             }
 
             Rectangle {

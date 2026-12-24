@@ -3,15 +3,17 @@
 
 #pragma once
 
+#include "AppController.h"
+
 #include <QElapsedTimer>
 #include <QHash>
 #include <QJsonObject>
 #include <QMainWindow>
 #include <QPointer>
 
-class AppController;
 class GlobalHotkey;
 class Notifier;
+class QMenu;
 class QQmlEngine;
 class QQuickWidget;
 class QSplitter;
@@ -40,8 +42,6 @@ public:
     // The theme editor over Settings → General; empty edits the configured theme.
     void editTheme(const QString &id);
     void openAbout();
-    // Set when the app quit to start again; main() relaunches it.
-    bool restartRequested() const { return m_restart; }
 
 protected:
     void closeEvent(QCloseEvent *event) override;
@@ -58,8 +58,15 @@ private:
     TerminalHost *addShellTab(int checkout, const QString &title);
     void runInTerminal(int checkout, const QString &title, const QString &command);
     void syncCurrent();
-    // Ends a disabled checkout's terminals: its agent terminal and every shell tab.
-    void closeTerminals(int checkout);
+    // Ends a closing checkout's terminals: its agent terminal and every shell tab.
+    void closeTerminals(const QString &id);
+    // The welcome screen while there are no checkouts, else the layout.
+    void syncWelcome();
+    // Asks before checkout changes end running work; true to go ahead.
+    bool confirmChanges(const ChangeQuestion &question, QWidget *parent);
+    // Asks what a switch to the backend `to` does with the sessions left behind.
+    bool confirmBackend(const QString &to, QWidget *parent);
+    void applyConfig();
     void syncTab();
     void syncAccents();
     void notify(const QVariantMap &item);
@@ -71,23 +78,29 @@ private:
     void applyShortcuts();
 #if defined(Q_OS_MACOS)
     void buildMenuBar();
+    void syncCheckoutMenu();
+    QMenu *m_checkoutMenu = nullptr;
+    QAction *m_checkoutMenuEnd = nullptr; // the separator below the checkouts
 #endif
     QHash<QString, QAction *> m_shortcuts;
     QString m_trayMessageItem; // the attention item the last tray message shows
     // Quits after asking whether the agent sessions should stop too.
     void confirmQuit();
-    void restart();
 
     AppController *m_app;
     QQmlEngine *m_engine;
     AppTheme *m_theme = nullptr;
+    QStackedWidget *m_frame; // the welcome screen or the layout
+    QWidget *m_layout;
+    QQuickWidget *m_welcome = nullptr;
     QStackedWidget *m_pages;
     QStackedWidget *m_shellStack;
     QStackedWidget *m_agentStack;
     QQuickWidget *m_rail;
     QList<QSplitter *> m_splitters;
-    QHash<int, QTabWidget *> m_shellTabs;
-    QHash<int, TerminalHost *> m_agentTerms;
+    // By Checkout::id, which survives renames and reordering.
+    QHash<QString, QTabWidget *> m_shellTabs;
+    QHash<QString, TerminalHost *> m_agentTerms;
     TrayIcon *m_tray = nullptr;
     Notifier *m_notifier = nullptr;
     GlobalHotkey *m_hotkeys = nullptr;
@@ -95,8 +108,9 @@ private:
     QString m_notificationToken;
     QPointer<SettingsDialog> m_settings;
     QPointer<AboutDialog> m_about;
+    // The answer confirmBackend() got, for the save that follows.
+    AppController::BackendSwitch m_backendSwitch = AppController::BackendSwitch::Finish;
     bool m_quitting = false;
     bool m_confirmingQuit = false;
-    bool m_restart = false;
     QElapsedTimer m_deactivated;
 };

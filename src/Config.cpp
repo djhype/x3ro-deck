@@ -289,6 +289,8 @@ bool writeMigrated(const QByteArray &original, int from, const QJsonObject &migr
 }
 } // namespace
 
+static const QString kUsingDefaults = QStringLiteral(" — using defaults");
+
 QJsonObject Config::readJson(QString *error)
 {
     QDir().mkpath(configDir());
@@ -325,7 +327,9 @@ QJsonObject Config::readJson(QString *error)
                 root.insert(it.key(), it.value());
             }
         } else if (error) {
-            *error = QStringLiteral("%1: %2 — using defaults").arg(configPath(), parseError.errorString());
+            *error
+                = QStringLiteral("%1: %2").arg(configPath(), doc.isNull() ? parseError.errorString() : QStringLiteral("not a JSON object"))
+                + kUsingDefaults;
         }
     }
     return root;
@@ -380,7 +384,54 @@ QList<QuickCommand> mergeQuickCommands(const QList<QuickCommand> &global, const 
 
 Config Config::load(QString *error)
 {
+    return parse(readJson(error));
+}
+
+std::optional<Config> Config::reload(QString *error)
+{
+    // readJson() would write the defaults, which list no checkouts.
+    if (!QFileInfo::exists(configPath())) {
+        *error = QStringLiteral("%1 is missing. The running settings stay in use.").arg(Paths::tilde(configPath()));
+        return std::nullopt;
+    }
     const QJsonObject root = readJson(error);
+    error->remove(kUsingDefaults);
+    if (error->isEmpty()) {
+        if (const QString problem = checkoutProblem(root); !problem.isEmpty()) {
+            *error = QStringLiteral("%1: %2").arg(Paths::tilde(configPath()), problem);
+        }
+    }
+    if (!error->isEmpty()) {
+        return std::nullopt;
+    }
+    return parse(root);
+}
+
+QString Config::checkoutProblem(const QJsonObject &root)
+{
+    const QJsonValue list = root.value(QStringLiteral("checkouts"));
+    if (!list.isArray()) {
+        return QStringLiteral("\"checkouts\" is not a list.");
+    }
+    QSet<QString> names;
+    for (const QJsonValue &v : list.toArray()) {
+        const QString name = v.toObject().value(QStringLiteral("name")).toString();
+        if (name.isEmpty()) {
+            return QStringLiteral("Every checkout needs a name.");
+        }
+        if (names.contains(name)) {
+            return QStringLiteral("Two checkouts are named %1.").arg(name);
+        }
+        if (v.toObject().value(QStringLiteral("path")).toString().isEmpty()) {
+            return QStringLiteral("%1 needs a folder.").arg(name);
+        }
+        names.insert(name);
+    }
+    return {};
+}
+
+Config Config::parse(const QJsonObject &root)
+{
     Config c;
     for (const QJsonValue &v : root.value(QStringLiteral("checkouts")).toArray()) {
         const QJsonObject o = v.toObject();

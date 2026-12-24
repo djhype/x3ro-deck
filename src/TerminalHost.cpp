@@ -82,11 +82,10 @@ TerminalHost *TerminalHost::shell(const QString &dir, QWidget *parent)
     return t;
 }
 
-TerminalHost *TerminalHost::program(const QString &program, const QStringList &args, QWidget *parent, ChannelFactory direct)
+TerminalHost *TerminalHost::program(std::function<QStringList()> argv, QWidget *parent, ChannelFactory direct)
 {
     auto *t = new TerminalHost(parent);
-    t->m_program = program;
-    t->m_args = args;
+    t->m_argv = std::move(argv);
     t->m_direct = std::move(direct);
     t->spawn();
     return t;
@@ -181,10 +180,7 @@ void TerminalHost::spawn()
         m_channel = channelOverride()(this);
     }
     if (!m_channel) {
-        QStringList argv = m_args;
-        if (m_program.isEmpty()) {
-            argv = currentProfile().shell;
-        }
+        const QStringList argv = m_argv ? m_argv() : currentProfile().shell;
         auto *pty = new PtyChannel(this);
         QString error;
         if (!pty->start(argv, m_dir, m_view->rows(), m_view->cols(), {}, &error)) {

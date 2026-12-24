@@ -8,6 +8,7 @@
 #include <QHash>
 #include <QList>
 #include <QObject>
+#include <QSet>
 #include <QStringList>
 
 class QFileSystemWatcher;
@@ -35,31 +36,40 @@ class QuickCommands : public QObject
 public:
     explicit QuickCommands(QObject *parent = nullptr);
 
-    // Checkout names and folders; scans them all and watches their files.
-    void setCheckouts(const QStringList &names, const QStringList &dirs);
-    void rescan(int checkout);
-    const QList<DetectedCommand> &detected(int checkout) const;
+    // Checkouts are addressed by a key that stays when they are renamed; the
+    // name only says where their flags are stored. Scans the folder and
+    // watches its files; watching a key again moves it to the new folder.
+    void watch(const QString &key, const QString &name, const QString &dir);
+    void unwatch(const QString &key);
+    // Renames checkouts, all at once so names can swap, with their flags.
+    void rename(const QHash<QString, QString> &nameByKey);
+    void rescan(const QString &checkout);
+    const QList<DetectedCommand> &detected(const QString &checkout) const;
 
     // Manual commands first, then detected ones by source; pinned entries
     // move to the front, keeping that order among themselves.
-    QList<QuickEntry> entries(int checkout, const QList<QuickCommand> &manual) const;
-    void setPinned(int checkout, const QString &key, bool on);
-    void setHidden(int checkout, const QString &key, bool on);
+    QList<QuickEntry> entries(const QString &checkout, const QList<QuickCommand> &manual) const;
+    void setPinned(const QString &checkout, const QString &key, bool on);
+    void setHidden(const QString &checkout, const QString &key, bool on);
 
     static QString manualSource() { return QStringLiteral("Manual"); }
 
 Q_SIGNALS:
-    void changed(int checkout);
+    void changed(const QString &checkout);
 
 private:
-    void watch(int checkout);
-    void setFlag(int checkout, const QString &list, const QString &key, bool on);
-    QStringList flags(int checkout, const QString &list) const;
+    struct Entry
+    {
+        QString name;
+        QString dir;
+        QList<DetectedCommand> detected;
+    };
+    void watchFiles(const QString &dir);
+    void setFlag(const QString &checkout, const QString &list, const QString &key, bool on);
+    QStringList flags(const QString &checkout, const QString &list) const;
 
-    QStringList m_names;
-    QStringList m_dirs;
-    QList<QList<DetectedCommand>> m_detected;
+    QHash<QString, Entry> m_entries;
     QFileSystemWatcher *m_watcher;
     QTimer *m_debounce;
-    QList<int> m_pending;
+    QSet<QString> m_pending;
 };

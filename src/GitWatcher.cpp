@@ -44,6 +44,7 @@ QString GitWatcher::gitDir(const QString &dir)
 
 void GitWatcher::watch(const QString &key, const QString &dir)
 {
+    unwatch(key);
     m_dirs.insert(key, dir);
     auto *t = new QTimer(this);
     t->setSingleShot(true);
@@ -52,6 +53,26 @@ void GitWatcher::watch(const QString &key, const QString &dir)
     m_debounce.insert(key, t);
     rewatch(key);
     read(key);
+}
+
+void GitWatcher::unwatch(const QString &key)
+{
+    if (!m_dirs.remove(key)) {
+        return;
+    }
+    delete m_debounce.take(key);
+    for (auto it = m_fileKeys.begin(); it != m_fileKeys.end();) {
+        if (it.value() == key) {
+            m_watcher.removePath(it.key());
+            it = m_fileKeys.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    // Another checkout of the same folder shared the watch.
+    for (auto it = m_dirs.cbegin(); it != m_dirs.cend(); ++it) {
+        rewatch(it.key());
+    }
 }
 
 void GitWatcher::rewatch(const QString &key)
@@ -82,9 +103,10 @@ void GitWatcher::read(const QString &key)
     const QString dir = m_dirs.value(key);
     rewatch(key);
     auto *proc = new QProcess(this);
-    connect(proc, &QProcess::finished, this, [this, proc, key](int code) {
+    connect(proc, &QProcess::finished, this, [this, proc, key, dir](int code) {
         proc->deleteLater();
-        if (code != 0) {
+        // The key may be gone or point elsewhere by now.
+        if (code != 0 || !m_dirs.contains(key) || m_dirs.value(key) != dir) {
             return;
         }
         // Output: "<branch>\n<sha> <subject>\n"

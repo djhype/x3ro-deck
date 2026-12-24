@@ -27,11 +27,25 @@ public:
     using QObject::QObject;
     void add(const QString &id, const QString &description, const QKeySequence &sequence) { m_hotkeys.append({id, description, sequence}); }
     virtual void start() = 0;
+    // Changes a shortcut's keys while running, as far as the platform lets
+    // the app decide: once a portal has a binding, the desktop owns it.
+    void rebind(const QString &id, const QKeySequence &sequence)
+    {
+        for (Hotkey &h : m_hotkeys) {
+            if (h.id == id && h.sequence != sequence) {
+                h.sequence = sequence;
+                rebound();
+            }
+        }
+    }
 
 Q_SIGNALS:
     // `activationToken` lets the window take focus on Wayland; may be empty.
     void activated(const QString &id, const QString &activationToken);
 
 protected:
+    // m_hotkeys changed after add().
+    virtual void rebound() { }
+
     QList<Hotkey> m_hotkeys;
 };

@@ -12,10 +12,12 @@ SwitchingBackend::SwitchingBackend(SessionBackend *primary, SessionBackend *lega
     m_legacy->setParent(this);
     connect(m_primary, &SessionBackend::foregroundProcesses, this, [this](const QHash<QString, QStringList> &panes) {
         m_primaryPanes = panes;
+        m_primaryPolled = true;
         merge();
     });
     connect(m_legacy, &SessionBackend::foregroundProcesses, this, [this](const QHash<QString, QStringList> &panes) {
         m_legacyPanes = panes;
+        m_legacyPolled = true;
         merge();
         // Two empty polls in a row, so one failed poll does not end the switch.
         m_emptyPolls = panes.isEmpty() ? m_emptyPolls + 1 : 0;
@@ -33,6 +35,9 @@ SessionBackend *SwitchingBackend::owner(const QString &name) const
 
 void SwitchingBackend::merge()
 {
+    if (!m_primaryPolled || !m_legacyPolled) {
+        return; // one half alone would make the other's agents look gone
+    }
     QHash<QString, QStringList> all = m_primaryPanes;
     for (auto it = m_legacyPanes.cbegin(); it != m_legacyPanes.cend(); ++it) {
         all.insert(it.key(), it.value());
@@ -76,12 +81,25 @@ QStringList SwitchingBackend::sessionsIn(const QString &dir) const
 
 bool SwitchingBackend::renameSession(const QString &from, const QString &to)
 {
-    return owner(from)->renameSession(from, to);
+    if (!owner(from)->renameSession(from, to)) {
+        return false;
+    }
+    // The next merge may come before the owner's next poll.
+    for (auto *panes : {&m_primaryPanes, &m_legacyPanes}) {
+        if (const auto it = panes->constFind(from); it != panes->cend()) {
+            const QStringList names = *it;
+            panes->erase(it);
+            panes->insert(to, names);
+        }
+    }
+    return true;
 }
 
 void SwitchingBackend::killSession(const QString &name)
 {
     owner(name)->killSession(name);
+    m_primaryPanes.remove(name);
+    m_legacyPanes.remove(name);
 }
 
 void SwitchingBackend::killAll()

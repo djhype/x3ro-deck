@@ -27,9 +27,9 @@ public:
     // the program instead.
     using ChannelFactory = std::function<TerminalChannel *(int rows, int cols, QObject *parent)>;
 
-    // `args` includes argv[0]. The terminal reads `direct`'s channel instead
-    // when it gives one.
-    static TerminalHost *program(const QString &program, const QStringList &args, QWidget *parent = nullptr, ChannelFactory direct = {});
+    // `argv` is asked at every (re)start, so it may change in between. The
+    // terminal reads `direct`'s channel instead when it gives one.
+    static TerminalHost *program(std::function<QStringList()> argv, QWidget *parent = nullptr, ChannelFactory direct = {});
 
     // Keys the window handles itself; the terminal lets them through.
     static void setAppShortcuts(const QList<QKeySequence> &shortcuts);
@@ -65,8 +65,7 @@ private:
     void applyProfile();
 
     QString m_dir;
-    QString m_program;
-    QStringList m_args;
+    std::function<QStringList()> m_argv; // unset: the profile's shell
     TerminalView *m_view = nullptr;
     ChannelFactory m_direct;
     TerminalChannel *m_channel = nullptr;

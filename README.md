@@ -111,6 +111,25 @@ Everything lives in `config.json`, which Settings edits for you:
 and `%LOCALAPPDATA%\x3ro-deck\` on Windows. Keys you leave out keep their
 defaults, and older files are migrated automatically (with a backup).
 
+Changes apply while x3ro deck runs, whether you save them in Settings or edit
+the file. An edit that would end running work (a removed, disabled or moved
+checkout) asks first. A file with a mistake in it changes nothing: the
+checkout rail says what is wrong, and the current settings stay in use.
+
+Quit and start x3ro deck again only for these:
+
+- **Installing an update.** The running app is still the old program. Agents
+  keep running if you choose "Quit, keep agents".
+- **Changing environment variables x3ro deck itself was started with**, such as
+  `PATH`, `DOCKER_HOST` or one an agent profile's `env` refers to as `$NAME`.
+  Programs get their environment when they start; log out and in first if you
+  set the variable for your whole desktop session. A tool installed into a
+  folder already on your `PATH`, or on the one your shell sets up, is found
+  without this.
+
+On Linux, the desktop owns the global show/hide shortcut once you have
+confirmed it, so change it in the desktop's shortcut settings afterwards.
+
 | Key | What it does |
 |---|---|
 | `configVersion` | The file's layout version; managed by the app. |
@@ -185,6 +204,9 @@ login to that server:
 - **No toasts on Windows.** Toasts need the Start menu shortcut the installer
   creates; x3ro deck makes one itself on first run.
 - **Logs.** Start x3ro deck from a terminal with `QT_FORCE_STDERR_LOGGING=1`.
+- **A tool you just installed is "not found".** Press *Check again* in the
+  panel, or open Settings; x3ro deck also looks again when you return to its
+  window.
 
 ## Building from source
 

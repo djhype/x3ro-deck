@@ -178,6 +178,7 @@ bool TmuxManager::renameSession(const QString &from, const QString &to)
     rename.start(QStringLiteral("tmux"),
                  baseArgs() << QStringLiteral("rename-session") << QStringLiteral("-t") << (QLatin1Char('=') + from) << to);
     rename.waitForFinished(2000);
+    m_pollStale = m_pollInFlight;
     return rename.exitStatus() == QProcess::NormalExit && rename.exitCode() == 0;
 }
 
@@ -186,6 +187,7 @@ void TmuxManager::killSession(const QString &name)
     QProcess kill;
     kill.start(QStringLiteral("tmux"), baseArgs() << QStringLiteral("kill-session") << QStringLiteral("-t") << (QLatin1Char('=') + name));
     kill.waitForFinished(3000);
+    m_pollStale = m_pollInFlight;
 }
 
 void TmuxManager::killAll()
@@ -310,6 +312,11 @@ void TmuxManager::poll()
     auto *proc = new QProcess(this);
     connect(proc, &QProcess::finished, this, [this, proc] {
         m_pollInFlight = false;
+        if (std::exchange(m_pollStale, false)) {
+            proc->deleteLater();
+            poll();
+            return;
+        }
         QHash<QString, QStringList> out;
         const QList<QByteArray> lines = proc->readAllStandardOutput().split('\n');
         for (const QByteArray &line : lines) {
@@ -323,6 +330,16 @@ void TmuxManager::poll()
         }
         Q_EMIT foregroundProcesses(out);
         proc->deleteLater();
+    });
+    connect(proc, &QProcess::errorOccurred, this, [this, proc](QProcess::ProcessError error) {
+        if (error != QProcess::FailedToStart) {
+            return; // finished() follows
+        }
+        // No tmux, so no sessions; it may be installed before the next poll.
+        proc->deleteLater();
+        m_pollInFlight = false;
+        m_pollStale = false;
+        Q_EMIT foregroundProcesses({});
     });
     // Colons, not tabs, separate fields: tmux before 3.5 prints tabs in -F
     // output as '_'.

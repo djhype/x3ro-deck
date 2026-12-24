@@ -174,8 +174,15 @@ void Dependencies::setLoginPath(const QString &path)
 void Dependencies::probeLoginPath(const QStringList &shell)
 {
     if (m_probe) {
-        return;
+        if (shell == m_probedShell) {
+            return;
+        }
+        m_probe->disconnect(this);
+        m_probe->kill();
+        m_probe->deleteLater();
+        m_probe = nullptr;
     }
+    m_probedShell = shell;
 #if defined(Q_OS_WIN)
     // No login shell sets up PATH there: the app's own is the one sessions get.
     Q_UNUSED(shell)
@@ -188,7 +195,7 @@ void Dependencies::probeLoginPath(const QStringList &shell)
     auto done = [this](const QString &path) {
         m_probe->deleteLater();
         m_probe = nullptr;
-        setLoginPath(path);
+        setLoginPath(path.isEmpty() ? m_loginPath : path);
     };
     connect(m_probe, &QProcess::finished, this, [this, done] { done(parseProbe(m_probe->readAllStandardOutput())); });
     connect(m_probe, &QProcess::errorOccurred, this, [done](QProcess::ProcessError error) {
@@ -205,7 +212,27 @@ void Dependencies::probeLoginPath(const QStringList &shell)
 
 void Dependencies::check()
 {
+    resolveAll();
+    Q_EMIT changed();
+}
+
+void Dependencies::refresh()
+{
+    if (resolveAll()) {
+        Q_EMIT changed();
+    }
+}
+
+bool Dependencies::anyMissing() const
+{
+    return m_ready && std::any_of(m_list.cbegin(), m_list.cend(), [](const Dependency &d) { return d.path.isEmpty(); });
+}
+
+bool Dependencies::resolveAll()
+{
+    bool differs = false;
     for (Dependency &d : m_list) {
+        const QString before = d.path;
         d.path = resolve(d.binary, m_appPath, m_loginPath);
         // The daemon is found the way DaemonBackend starts it: the override,
         // then next to the app.
@@ -222,8 +249,9 @@ void Dependencies::check()
                 }
             }
         }
+        differs = differs || d.path != before;
     }
-    Q_EMIT changed();
+    return differs;
 }
 
 const Dependency *Dependencies::missing(const QString &id) const

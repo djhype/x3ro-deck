@@ -172,6 +172,37 @@ private Q_SLOTS:
         QVERIFY(deps.ready());
         QVERIFY(!deps.missing(QStringLiteral("codex")));
         QVERIFY(deps.missing(QStringLiteral("gh")));
+
+        // Installed meanwhile: the next probe finds it.
+        tool(login.path(), QStringLiteral("gh"));
+        deps.probeLoginPath({shell});
+        QTRY_VERIFY_WITH_TIMEOUT(!deps.missing(QStringLiteral("gh")), 5000);
+        // A shell that prints nothing useful leaves the last known PATH alone.
+        changed.clear();
+        const QString broken = dir.path() + QStringLiteral("/broken");
+        QFile b(broken);
+        QVERIFY(b.open(QIODevice::WriteOnly));
+        b.write("#!/bin/sh\nexit 1\n");
+        b.close();
+        b.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        deps.probeLoginPath({broken});
+        QVERIFY(changed.wait(5000));
+        QVERIFY(!deps.missing(QStringLiteral("codex")));
+        QVERIFY(deps.ready());
+        // Another shell picked while a probe is under way gets its own.
+        QTemporaryDir other;
+        tool(other.path(), QStringLiteral("docker"));
+        const QString second = dir.path() + QStringLiteral("/second");
+        QFile g(second);
+        QVERIFY(g.open(QIODevice::WriteOnly));
+        g.write(QStringLiteral("#!/bin/sh\nPATH='%1'\nshift 3\nexec /bin/sh -c \"$1\"\n").arg(other.path()).toUtf8());
+        g.close();
+        g.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        QVERIFY(deps.missing(QStringLiteral("compose")));
+        deps.probeLoginPath({shell});
+        deps.probeLoginPath({second});
+        QTRY_VERIFY_WITH_TIMEOUT(!deps.missing(QStringLiteral("compose")), 5000);
+        QVERIFY(deps.missing(QStringLiteral("codex")));
 #endif
     }
 };

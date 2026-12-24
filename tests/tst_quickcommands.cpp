@@ -13,6 +13,7 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QSettings>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -20,6 +21,7 @@
 namespace
 {
 const QString kFixture = QStringLiteral(X3RO_DECK_FIXTURES "/quick/make-pnpm");
+const QString kKey = QStringLiteral("key");
 
 void write(const QString &path, const QByteArray &data)
 {
@@ -215,10 +217,10 @@ private Q_SLOTS:
         QTemporaryDir dir;
         write(dir.filePath(QStringLiteral("justfile")), "build:\n    echo\n");
         QuickCommands quick;
-        quick.setCheckouts({QStringLiteral("just")}, {dir.path()});
-        QCOMPARE(labels(quick.detected(0), QStringLiteral("justfile")), QStringList{QStringLiteral("build")});
+        quick.watch(kKey, QStringLiteral("just"), dir.path());
+        QCOMPARE(labels(quick.detected(kKey), QStringLiteral("justfile")), QStringList{QStringLiteral("build")});
         write(dir.filePath(QStringLiteral("justfile")), "compile:\n    echo\n");
-        QTRY_COMPARE_WITH_TIMEOUT(labels(quick.detected(0), QStringLiteral("justfile")), QStringList{QStringLiteral("compile")}, 1000);
+        QTRY_COMPARE_WITH_TIMEOUT(labels(quick.detected(kKey), QStringLiteral("justfile")), QStringList{QStringLiteral("compile")}, 1000);
     }
 
     void checkoutCommandsOverrideGlobalOnes()
@@ -245,43 +247,71 @@ private Q_SLOTS:
         // Pins follow the label, so a pinned global command stays pinned when a checkout overrides it.
         QTemporaryDir empty;
         QuickCommands quick;
-        quick.setCheckouts({QStringLiteral("override")}, {empty.path()});
-        quick.setPinned(0, QStringLiteral("Manual:Seed"), true);
+        quick.watch(kKey, QStringLiteral("override"), empty.path());
+        quick.setPinned(kKey, QStringLiteral("Manual:Seed"), true);
         const QList<QuickEntry> e
-            = quick.entries(0, mergeQuickCommands(global, {{QStringLiteral("Seed"), QStringLiteral("just seed"), {}}}));
+            = quick.entries(kKey, mergeQuickCommands(global, {{QStringLiteral("Seed"), QStringLiteral("just seed"), {}}}));
         QCOMPARE(e.first().command, QStringLiteral("just seed"));
         QVERIFY(e.first().pinned);
-        quick.setPinned(0, QStringLiteral("Manual:Seed"), false);
+        quick.setPinned(kKey, QStringLiteral("Manual:Seed"), false);
     }
 
     void entriesMergePinAndHide()
     {
         QuickCommands quick;
-        quick.setCheckouts({QStringLiteral("fixture")}, {kFixture});
+        quick.watch(kKey, QStringLiteral("fixture"), kFixture);
         const QList<QuickCommand> manual{{QStringLiteral("Seed"), QStringLiteral("make seed"), QStringLiteral("data")}};
-        QList<QuickEntry> e = quick.entries(0, manual);
+        QList<QuickEntry> e = quick.entries(kKey, manual);
         QCOMPARE(e.first().key, QStringLiteral("Manual:Seed"));
         QCOMPARE(e.at(1).source, QStringLiteral("Makefile"));
         QCOMPARE(e.last().source, QStringLiteral("package.json"));
 
-        quick.setPinned(0, QStringLiteral("package.json:build"), true);
-        quick.setHidden(0, QStringLiteral("Makefile:clean"), true);
-        e = quick.entries(0, manual);
+        quick.setPinned(kKey, QStringLiteral("package.json:build"), true);
+        quick.setHidden(kKey, QStringLiteral("Makefile:clean"), true);
+        e = quick.entries(kKey, manual);
         QCOMPARE(e.first().key, QStringLiteral("package.json:build"));
         QVERIFY(e.first().pinned);
         QCOMPARE(e.at(1).key, QStringLiteral("Manual:Seed"));
 
         // Another instance (a restart) reads the same flags.
         QuickCommands again;
-        again.setCheckouts({QStringLiteral("fixture")}, {kFixture});
-        e = again.entries(0, manual);
+        again.watch(kKey, QStringLiteral("fixture"), kFixture);
+        e = again.entries(kKey, manual);
         QCOMPARE(e.first().key, QStringLiteral("package.json:build"));
         const auto clean = std::find_if(e.begin(), e.end(), [](const QuickEntry &q) { return q.key == QLatin1String("Makefile:clean"); });
         QVERIFY(clean != e.end() && clean->hidden);
 
-        again.setPinned(0, QStringLiteral("package.json:build"), false);
-        again.setHidden(0, QStringLiteral("Makefile:clean"), false);
-        QCOMPARE(again.entries(0, manual).first().key, QStringLiteral("Manual:Seed"));
+        again.setPinned(kKey, QStringLiteral("package.json:build"), false);
+        again.setHidden(kKey, QStringLiteral("Makefile:clean"), false);
+        QCOMPARE(again.entries(kKey, manual).first().key, QStringLiteral("Manual:Seed"));
+    }
+
+    void renameTakesFlagsAlong()
+    {
+        QTemporaryDir one, two;
+        write(one.filePath(QStringLiteral("justfile")), "build:\n    echo\n");
+        QuickCommands quick;
+        quick.watch(QStringLiteral("1"), QStringLiteral("one"), one.path());
+        quick.watch(QStringLiteral("2"), QStringLiteral("two"), two.path());
+        quick.setPinned(QStringLiteral("1"), QStringLiteral("justfile:build"), true);
+        quick.setHidden(QStringLiteral("2"), QStringLiteral("Manual:x"), true);
+        // The names swap; each checkout keeps its own flags.
+        quick.rename({{QStringLiteral("1"), QStringLiteral("two")}, {QStringLiteral("2"), QStringLiteral("one")}});
+        QVERIFY(quick.entries(QStringLiteral("1"), {}).first().pinned);
+        QCOMPARE(QSettings().value(QStringLiteral("quick/two/pinned")).toStringList(), QStringList{QStringLiteral("justfile:build")});
+        QCOMPARE(QSettings().value(QStringLiteral("quick/one/hidden")).toStringList(), QStringList{QStringLiteral("Manual:x")});
+        QVERIFY(!QSettings().contains(QStringLiteral("quick/one/pinned")));
+        QVERIFY(!QSettings().contains(QStringLiteral("quick/two/hidden")));
+        QSettings().remove(QStringLiteral("quick/two"));
+        QSettings().remove(QStringLiteral("quick/one"));
+
+        // Unwatched: nothing left to list, and its files report no more.
+        QSignalSpy changed(&quick, &QuickCommands::changed);
+        quick.unwatch(QStringLiteral("1"));
+        QVERIFY(quick.detected(QStringLiteral("1")).isEmpty());
+        write(one.filePath(QStringLiteral("justfile")), "other:\n    echo\n");
+        QTest::qWait(400);
+        QCOMPARE(changed.size(), 0);
     }
 
     void rescansWhenFilesChange()
@@ -289,26 +319,26 @@ private Q_SLOTS:
         QTemporaryDir dir;
         write(dir.filePath(QStringLiteral("package.json")), R"({"scripts": {"dev": "vite"}})");
         QuickCommands quick;
-        quick.setCheckouts({QStringLiteral("live")}, {dir.path()});
-        QCOMPARE(quick.detected(0).size(), 1);
+        quick.watch(kKey, QStringLiteral("live"), dir.path());
+        QCOMPARE(quick.detected(kKey).size(), 1);
         QSignalSpy changed(&quick, &QuickCommands::changed);
 
         QElapsedTimer timer;
         timer.start();
         write(dir.filePath(QStringLiteral("package.json")), R"({"scripts": {"dev": "vite", "test": "vitest"}})");
-        QTRY_COMPARE_WITH_TIMEOUT(quick.detected(0).size(), 2, 1000);
+        QTRY_COMPARE_WITH_TIMEOUT(quick.detected(kKey).size(), 2, 1000);
         QVERIFY(timer.elapsed() < 1000);
         QCOMPARE(changed.size(), 1);
 
         // A file that appears, and one replaced by rename (how editors save).
         write(dir.filePath(QStringLiteral("Makefile")), "up:\n\techo\n");
-        QTRY_COMPARE_WITH_TIMEOUT(quick.detected(0).size(), 3, 1000);
+        QTRY_COMPARE_WITH_TIMEOUT(quick.detected(kKey).size(), 3, 1000);
         write(dir.filePath(QStringLiteral("package.json.tmp")), R"({"scripts": {"x": "y"}})");
         QFile::remove(dir.filePath(QStringLiteral("package.json")));
         QVERIFY(QFile::rename(dir.filePath(QStringLiteral("package.json.tmp")), dir.filePath(QStringLiteral("package.json"))));
-        QTRY_COMPARE_WITH_TIMEOUT(labels(quick.detected(0), QStringLiteral("package.json")), QStringList{QStringLiteral("x")}, 1000);
+        QTRY_COMPARE_WITH_TIMEOUT(labels(quick.detected(kKey), QStringLiteral("package.json")), QStringList{QStringLiteral("x")}, 1000);
         write(dir.filePath(QStringLiteral("package.json")), R"({"scripts": {"x": "y", "z": "w"}})");
-        QTRY_COMPARE_WITH_TIMEOUT(labels(quick.detected(0), QStringLiteral("package.json")).size(), 2, 1000);
+        QTRY_COMPARE_WITH_TIMEOUT(labels(quick.detected(kKey), QStringLiteral("package.json")).size(), 2, 1000);
     }
 
 private:

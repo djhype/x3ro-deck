@@ -18,6 +18,20 @@ if(NOT WIN32)
 endif()
 
 if(NOT WIN32)
+    # Checkout changes applied to a running AppController, on both backends.
+    add_executable(tst_livecheckouts tst_livecheckouts.cpp)
+    add_dependencies(tst_livecheckouts x3ro-deck-sessiond)
+    x3ro_deck_set_warnings(tst_livecheckouts)
+    target_link_libraries(tst_livecheckouts PRIVATE x3ro-deck-base Qt6::Test)
+    add_test(NAME livecheckouts COMMAND tst_livecheckouts)
+    set_tests_properties(livecheckouts PROPERTIES TIMEOUT 300 ENVIRONMENT
+        "QT_QPA_PLATFORM=offscreen;X3RO_DECK_SESSIOND_BIN=$<TARGET_FILE:x3ro-deck-sessiond>")
+    add_test(NAME livecheckouts-daemon COMMAND tst_livecheckouts)
+    set_tests_properties(livecheckouts-daemon PROPERTIES TIMEOUT 300 ENVIRONMENT
+        "QT_QPA_PLATFORM=offscreen;X3RO_DECK_TEST_BACKEND=daemon;X3RO_DECK_SESSIOND_BIN=$<TARGET_FILE:x3ro-deck-sessiond>")
+endif()
+
+if(NOT WIN32)
     add_executable(tst_sessiond tst_sessiond.cpp)
     x3ro_deck_set_warnings(tst_sessiond)
     target_link_libraries(tst_sessiond PRIVATE x3ro-deck-base Qt6::Test ${X3RO_DECK_PTY_LIBS})
@@ -54,6 +68,29 @@ x3ro_deck_set_warnings(tst_configmigrations)
 target_link_libraries(tst_configmigrations PRIVATE x3ro-deck-base Qt6::Test)
 target_compile_definitions(tst_configmigrations PRIVATE X3RO_DECK_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
 add_test(NAME configmigrations COMMAND tst_configmigrations)
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT X3RO_DECK_CORE_ONLY)
+    # The real window over both backends. With no session bus its tray icon,
+    # notifications and global shortcut stay off the desktop; a private bus
+    # would start portal services that outlive the test and hold its output.
+    add_executable(tst_mainwindow tst_mainwindow.cpp ${PROJECT_SOURCE_DIR}/src/MainWindow.cpp
+        ${PROJECT_SOURCE_DIR}/src/MainWindow.h ${PROJECT_SOURCE_DIR}/src/TerminalHost.cpp
+        ${PROJECT_SOURCE_DIR}/src/TerminalHost.h ${PROJECT_SOURCE_DIR}/resources.qrc)
+    add_dependencies(tst_mainwindow x3ro-deck-sessiond x3ro-deck-attach)
+    x3ro_deck_set_warnings(tst_mainwindow)
+    target_link_libraries(tst_mainwindow PRIVATE x3ro-deck-base Qt6::Quick Qt6::QuickWidgets Qt6::Qml Qt6::DBus Qt6::Test)
+    add_test(NAME mainwindow COMMAND tst_mainwindow)
+    set_tests_properties(mainwindow PROPERTIES TIMEOUT 120 ENVIRONMENT
+        "DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent;QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;X3RO_DECK_SESSIOND_BIN=$<TARGET_FILE:x3ro-deck-sessiond>")
+    add_test(NAME mainwindow-daemon COMMAND tst_mainwindow)
+    set_tests_properties(mainwindow-daemon PROPERTIES TIMEOUT 120 ENVIRONMENT
+        "DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent;QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;X3RO_DECK_TEST_BACKEND=daemon;X3RO_DECK_SESSIOND_BIN=$<TARGET_FILE:x3ro-deck-sessiond>")
+endif()
+
+add_executable(tst_checkoutchanges tst_checkoutchanges.cpp)
+x3ro_deck_set_warnings(tst_checkoutchanges)
+target_link_libraries(tst_checkoutchanges PRIVATE x3ro-deck-base Qt6::Test)
+add_test(NAME checkoutchanges COMMAND tst_checkoutchanges)
 
 add_executable(tst_terminalsettings tst_terminalsettings.cpp)
 x3ro_deck_set_warnings(tst_terminalsettings)

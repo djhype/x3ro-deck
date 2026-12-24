@@ -43,7 +43,9 @@ class PrWatcher : public QObject
     Q_OBJECT
 public:
     explicit PrWatcher(QObject *parent = nullptr);
+    // Watching a key again moves it to the new folder.
     void watch(const QString &key, const QString &dir);
+    void unwatch(const QString &key);
     // Fetches immediately when the branch differs from the last one seen.
     void setBranch(const QString &key, const QString &branch);
     void refresh(const QString &key, int delayMs = 0);
@@ -60,6 +62,7 @@ Q_SIGNALS:
 private:
     struct Entry
     {
+        int serial = 0; // tells a late reply whether this is still the entry that asked
         QString dir;
         QString branch;
         QProcess *proc = nullptr;
@@ -73,6 +76,8 @@ private:
     enum class Gh { Unknown, Checking, Ok, Missing, LoggedOut };
     using Done = std::function<void(int exitCode, const QByteArray &out)>;
 
+    // The entry a process was started for, or null when it was unwatched since.
+    Entry *find(const QString &key, int serial);
     void fetch(const QString &key);
     void checkAuth();
     void resolveRepo(const QString &key);
@@ -83,6 +88,7 @@ private:
     static PrInfo parse(const QByteArray &json);
 
     QHash<QString, Entry> m_entries;
+    int m_serial = 0;
     Gh m_gh = Gh::Unknown;
     QTimer *m_authRecheck;
 };
