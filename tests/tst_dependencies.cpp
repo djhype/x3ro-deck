@@ -179,7 +179,13 @@ private Q_SLOTS:
         QTRY_VERIFY_WITH_TIMEOUT(!deps.missing(QStringLiteral("gh")), 5000);
         // A shell that prints nothing useful leaves the last known PATH alone.
         changed.clear();
-        deps.probeLoginPath({QStringLiteral("/bin/false")});
+        const QString broken = dir.path() + QStringLiteral("/broken");
+        QFile b(broken);
+        QVERIFY(b.open(QIODevice::WriteOnly));
+        b.write("#!/bin/sh\nexit 1\n");
+        b.close();
+        b.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        deps.probeLoginPath({broken});
         QVERIFY(changed.wait(5000));
         QVERIFY(!deps.missing(QStringLiteral("codex")));
         QVERIFY(deps.ready());

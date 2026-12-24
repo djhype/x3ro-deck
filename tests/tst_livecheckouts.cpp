@@ -14,6 +14,7 @@
 
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -64,7 +65,8 @@ private:
         const std::unique_ptr<SessionBackend> b(AppController::makeBackend(kind, nullptr));
         return b->hasSession(session);
     }
-    QString dir(const QString &name) const { return m_tmp->path() + QLatin1Char('/') + name; }
+    // Resolved like the app's paths: /tmp is a link on macOS.
+    QString dir(const QString &name) const { return QFileInfo(m_tmp->path()).canonicalFilePath() + QLatin1Char('/') + name; }
     QString configFile() const { return m_tmp->path() + QStringLiteral("/config/x3ro-deck/config.json"); }
     QJsonObject entry(const QString &name, const QString &folder = QString(), const QJsonObject &extra = {}) const;
     void writeRaw(const QByteArray &bytes) const;
@@ -292,7 +294,8 @@ void LiveCheckoutsTest::addedCheckoutStartsAtOnce()
     QCOMPARE(starts(), (QStringList{QStringLiteral("a"), QStringLiteral("b")}));
     QTRY_COMPARE_WITH_TIMEOUT(app.checkout(1).git.branch, QStringLiteral("topic"), 5000);
     app.select(1);
-    QVERIFY(std::any_of(app.quickCommands().cbegin(), app.quickCommands().cend(),
+    const QVariantList quick = app.quickCommands();
+    QVERIFY(std::any_of(quick.cbegin(), quick.cend(),
                         [](const QVariant &q) { return q.toMap().value(QStringLiteral("label")) == QLatin1String("lint"); }));
     sendHook(QStringLiteral("PermissionRequest"), dir(QStringLiteral("b")));
     QTRY_COMPARE_WITH_TIMEOUT(app.checkout(1).agent.state, QStringLiteral("permission"), 5000);
