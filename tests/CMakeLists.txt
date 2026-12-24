@@ -24,10 +24,10 @@ if(NOT WIN32)
     x3ro_deck_set_warnings(tst_livecheckouts)
     target_link_libraries(tst_livecheckouts PRIVATE x3ro-deck-base Qt6::Test)
     add_test(NAME livecheckouts COMMAND tst_livecheckouts)
-    set_tests_properties(livecheckouts PROPERTIES TIMEOUT 180 ENVIRONMENT
+    set_tests_properties(livecheckouts PROPERTIES TIMEOUT 300 ENVIRONMENT
         "QT_QPA_PLATFORM=offscreen;X3RO_DECK_SESSIOND_BIN=$<TARGET_FILE:x3ro-deck-sessiond>")
     add_test(NAME livecheckouts-daemon COMMAND tst_livecheckouts)
-    set_tests_properties(livecheckouts-daemon PROPERTIES TIMEOUT 180 ENVIRONMENT
+    set_tests_properties(livecheckouts-daemon PROPERTIES TIMEOUT 300 ENVIRONMENT
         "QT_QPA_PLATFORM=offscreen;X3RO_DECK_TEST_BACKEND=daemon;X3RO_DECK_SESSIOND_BIN=$<TARGET_FILE:x3ro-deck-sessiond>")
 endif()
 

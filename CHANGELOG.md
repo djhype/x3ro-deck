@@ -6,6 +6,33 @@ All notable changes to x3ro deck are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Edits of `config.json` apply while x3ro deck runs. One that would remove,
+  disable or move a checkout asks first, and a file with a mistake in it
+  changes nothing until it is fixed.
+- "Check again" beside a missing tool. A tool installed while x3ro deck runs
+  is also found when you open Settings or return to the window.
+
+### Changed
+
+- No setting needs a restart any more, and the "Restart X3RO Deck" question is
+  gone:
+  - Checkouts can be added, removed, renamed, moved and reordered while the
+    others keep their agents, shell tabs and scrollback. A renamed checkout
+    keeps its running agent. Removing one, or moving it to another folder,
+    ends its agent session and shell tabs after a confirmation; removing also
+    stops its containers.
+  - Switching the session backend happens in place, with the same choice as
+    before: let running sessions finish, or restart the agents now.
+  - The welcome screen opens the picked checkouts right away, and comes back
+    when the last checkout is removed.
+  - A rebound global show/hide shortcut works at once on macOS and Windows. On
+    Linux the desktop's shortcut settings own it after the first confirmation.
+- Cancel in a confirmation from Settings goes back to Settings instead of
+  dropping the edits, and Settings asks before it overwrites a `config.json`
+  that changed while it was open.
+
 ## [0.3.0] - 2026-12-16
 
 ### Added

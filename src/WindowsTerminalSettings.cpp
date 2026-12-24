@@ -272,5 +272,5 @@ std::optional<TerminalProfile> ConsoleHostSettings::load(const QString &profile)
 QStringList ConsoleHostSettings::watchedPaths(const QString &profile) const
 {
     Q_UNUSED(profile)
-    return {}; // the registry has no file to watch; changes apply on the next start
+    return {}; // the registry has no file to watch; the next load of the settings picks changes up
 }

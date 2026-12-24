@@ -1397,7 +1397,7 @@ QWidget *SettingsDialog::buildGeneralPage()
     layout->addSpacing(14);
     layout->addWidget(section(QStringLiteral("Sessions")));
     layout->addWidget(hint(QStringLiteral("Where agent sessions run, so they outlive X3RO Deck. Running agents cannot move "
-                                          "between the two; switching asks what to do with them and restarts X3RO Deck.")));
+                                          "between the two; switching asks what to do with them.")));
     m_backendTmux = new QRadioButton(QStringLiteral("tmux"));
     m_backendDaemon = new QRadioButton(QStringLiteral("x3ro deck daemon (x3ro-deck-sessiond)"));
     const bool haveTmux = !QStandardPaths::findExecutable(QStringLiteral("tmux")).isEmpty();
